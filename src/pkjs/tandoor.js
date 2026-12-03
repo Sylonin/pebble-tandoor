@@ -7,7 +7,7 @@
 
 // Shared with the watch (src/c/comm.h, src/c/model.h) and docs/design.md.
 var KIND = { PLAN: 1, RECENT: 2, ALL: 3, BOOKS: 4, BOOK: 5, KEYWORDS: 6, KEYWORD: 7, SEARCH: 8 };
-var ERR = { NOT_SET_UP: 1, UNREACHABLE: 2, TOKEN: 3, NOT_FOUND: 4, SERVER: 5 };
+var ERR = { NOT_SET_UP: 1, UNREACHABLE: 2, TOKEN: 3, NOT_FOUND: 4, SERVER: 5, STALE: 7 };
 var INGREDIENT_HEADER = 1;
 var INGREDIENT_NO_AMOUNT = 2;
 var STEP_FROM_TEXT = 1;
@@ -882,7 +882,7 @@ var PAGE_TEXT = {
 
 // The error code and the sentence for an HTTP status; 0 means the request never got an answer, and
 // -1 an answer that isn't JSON. `context` is 'save' for the settings page, which has room for a
-// longer sentence, and 'cook' for the cook log, where 403 means a read only token.
+// longer sentence, and 'write' for requests that change data, where 403 means a read only token.
 function errorFor(status, context) {
   var page = context === 'save';
   var code;
@@ -892,7 +892,7 @@ function errorFor(status, context) {
     text = page ? PAGE_TEXT.unreadable : TEXT.unreadable;
   } else if (status === 401 || status === 403) {
     code = ERR.TOKEN;
-    text = page ? PAGE_TEXT.token : (context === 'cook' && status === 403 ? TEXT.readOnly : TEXT.token);
+    text = page ? PAGE_TEXT.token : (context === 'write' && status === 403 ? TEXT.readOnly : TEXT.token);
   } else if (status === 404) {
     code = ERR.NOT_FOUND;
     text = page ? PAGE_TEXT.notFound : TEXT.notFound;
@@ -955,7 +955,10 @@ module.exports = {
   INGREDIENT_NO_AMOUNT: INGREDIENT_NO_AMOUNT,
   STEP_FROM_TEXT: STEP_FROM_TEXT,
   isObject: isObject,
+  asArray: asArray,
+  toNumber: toNumber,
   toId: toId,
+  clamp: clamp,
   truncateUtf8: truncateUtf8,
   utf8Length: utf8Length,
   decodeEntities: decodeEntities,

@@ -1,6 +1,6 @@
 # Tandoor for Pebble
 
-A Pebble Time 2 app for [Tandoor](https://tandoor.dev), the self-hosted recipe manager. Browse your recipes on the watch, then cook one step by step, with timers that ring on your wrist.
+A Pebble Time 2 app for [Tandoor](https://tandoor.dev), the self-hosted recipe manager. Browse your recipes on the watch, cook one step by step with timers that ring on your wrist, and tick off your shopping list in the shop.
 
 <p>
   <img src="docs/screenshots/home.png" width="200" alt="Home: continue cooking, two timers running, and the ways to browse">
@@ -11,6 +11,9 @@ A Pebble Time 2 app for [Tandoor](https://tandoor.dev), the self-hosted recipe m
   <img src="docs/screenshots/alert.png" width="200" alt="A timer alert: time's up, with add a minute, dismiss and next step">
   <img src="docs/screenshots/done.png" width="200" alt="The last page: enjoy your meal, and log the cook in Tandoor">
   <img src="docs/screenshots/launcher.png" width="200" alt="The watch's app menu showing the next timer counting down">
+  <img src="docs/screenshots/shopping.png" width="200" alt="The shopping list: 19 to buy, the store, the list filter and the recipes on the list">
+  <img src="docs/screenshots/shopping-items.png" width="200" alt="Shopping list items in the Produce section, with amounts, recipes and one item ticked">
+  <img src="docs/screenshots/shopping-recipes.png" width="200" alt="The recipes on the shopping list with their servings and meal plan day">
 </p>
 
 - **Browse** your meal plan for the week, search by voice, or go through recent recipes, books, keywords or all recipes. Surprise me opens a random recipe.
@@ -18,6 +21,7 @@ A Pebble Time 2 app for [Tandoor](https://tandoor.dev), the self-hosted recipe m
 - **Cook** one step at a time in large type, with the step's ingredients below it and a peek at what comes next. Up and Down scroll, then move to the previous or next step.
 - **Timers** come from the step's time in Tandoor, or from the first duration in its text ("simmer for 20 minutes"). Select starts, pauses and resumes them. Several can run at once. They ring with vibration and a chime on the speaker, also when the app is closed, and the launcher shows the next one counting down.
 - **Log the cook** in Tandoor from the last page.
+- **Shop** with your Tandoor shopping list: one row per food with the amounts added up, grouped by aisle in your store's order. Tick items off, also with no signal in the shop: the ticks sync when Tandoor is back. Postpone an item with Shop later, move it to another category or list, delete it, or tell Tandoor never to add it again. Change the servings of a recipe on the list, and every amount follows, or take the recipe off the list.
 - Leave and come back later: Home offers to continue where you stopped.
 
 ## Requirements
@@ -27,7 +31,7 @@ A Pebble Time 2 app for [Tandoor](https://tandoor.dev), the self-hosted recipe m
 
 ## Getting started
 
-1. In Tandoor, open your user menu, then **Settings → API tokens**, and create a token with the scope `read write`. Read is enough to browse and cook; write lets the app log cooks.
+1. In Tandoor, open your user menu, then **Settings → API tokens**, and create a token with the scope `read write`. Read is enough to browse, cook and see the shopping list; write lets the app log cooks and change the shopping list.
 2. Install `pebble-tandoor.pbw` (build it as shown under Development): open the file on your phone with the Pebble app, or run `pebble install --phone <phone IP>` with the Pebble app's developer connection turned on. Allow Internet access; allow local network access too if your server is on your home network.
 3. Open Tandoor's settings in the Pebble app. Enter the server address (for example `https://recipes.example.com`) and the token, and press **Save**. The page checks them and shows how many recipes it found.
 4. Open Tandoor on the watch.
@@ -41,6 +45,8 @@ A Pebble Time 2 app for [Tandoor](https://tandoor.dev), the self-hosted recipe m
 | Recipe | Select on **Start cooking** starts at step 1; on **Servings** opens the stepper; on an ingredient ticks it; on a step starts cooking there. |
 | Cooking | Up and Down scroll, then change step. Select starts, pauses or resumes the step's timer, or goes to the next step when there is no timer. Hold Select for the step menu: timer actions, all timers, back to the recipe, finish. |
 | Last page | Select logs the cook in Tandoor. |
+| Shopping list | Select ticks or unticks an item. Hold Select on an item for Shop later or Shop now, Move to category, Move to list, Never auto-add and Delete. Select on the top row loads the list again; on **Store** or **List** picks the store order or the list to show; on **Recipes** shows the recipes on the list. |
+| Recipes on the list | Select for Open recipe, Change servings and Remove from list. |
 | Timer alert | Up adds a minute, Select dismisses, Down opens the next step. Back also dismisses. |
 
 ## Settings
@@ -56,6 +62,8 @@ The watch's own settings come first: when it mutes its speaker (always, or in Qu
 ## Limits
 
 - The app needs your phone nearby with the Pebble app running to load recipes. Timers run on the watch and ring without the phone.
+- The shopping list needs the phone too. When Tandoor is out of reach, the phone shows the copy it saved last, and ticks wait on the phone until Tandoor is back.
+- Items can't be added to the shopping list from the watch. The list shows at most 200 rows.
 - Recipe images aren't shown.
 - A recipe on the watch holds at most 40 steps and 80 ingredients, and a step's text is cut after about 1800 characters.
 - Voice search needs the Pebble app's voice input.

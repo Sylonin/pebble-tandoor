@@ -3,6 +3,7 @@
 #include "comm.h"
 #include "cook_win.h"
 #include "model.h"
+#include "stepper_win.h"
 #include "ui.h"
 
 #define FRAME_MS 300
@@ -10,7 +11,6 @@
 #define LABEL_H 28
 #define SECTION_H 30
 #define STEP_PREVIEW_H 40
-#define MAX_SERVINGS 9900
 
 enum { SectionTop, SectionIngredients, SectionSteps, SectionCount };
 enum { TopStart, TopServings, TopCount };
@@ -33,20 +33,10 @@ static int16_t prv_width(void) {
   return layer_get_bounds(window_get_root_layer(s_window)).size.w;
 }
 
-static void prv_format_servings(char *buf, size_t size, int32_t x100) {
-  if (x100 % 100 == 0) {
-    snprintf(buf, size, "%d", (int)(x100 / 100));
-  } else if (x100 % 10 == 0) {
-    snprintf(buf, size, "%d.%d", (int)(x100 / 100), (int)((x100 % 100) / 10));
-  } else {
-    snprintf(buf, size, "%d.%02d", (int)(x100 / 100), (int)(x100 % 100));
-  }
-}
-
 static void prv_servings_text(char *buf, size_t size) {
   const Recipe *r = model_recipe();
   char num[20];
-  prv_format_servings(num, sizeof(num), r->chosen_x100);
+  ui_format_x100(num, sizeof(num), r->chosen_x100);
   if (r->servtext[0]) {
     snprintf(buf, size, "%s %s", num, r->servtext);
   } else {
@@ -218,7 +208,7 @@ static void prv_draw_top(GContext *ctx, const Layer *cell, uint16_t row) {
   }
   ui_draw_row(ctx, cell, IconUsers, "Servings", NULL);
   char num[20];
-  prv_format_servings(num, sizeof(num), r->chosen_x100);
+  ui_format_x100(num, sizeof(num), r->chosen_x100);
   graphics_context_set_text_color(ctx, hi ? GColorBlack : UI_ACCENT);
   graphics_draw_text(ctx, num, ui_font_title(), GRect(b.size.w - 70 - UI_PAD, (int16_t)((b.size.h - 30) / 2), 70, 30),
                      GTextOverflowModeFill, GTextAlignmentRight, NULL);
@@ -310,100 +300,19 @@ static void prv_draw_row(GContext *ctx, const Layer *cell, MenuIndex *index, voi
 
 // Servings stepper ------------------------------------------------------------------------------
 
-static Window *s_serv_window;
-static Layer *s_serv_layer;
-static Layer *s_serv_status;
-
-static void prv_serv_update(Layer *layer, GContext *ctx) {
-  const Recipe *r = model_recipe();
-  const GRect b = layer_get_bounds(layer);
-  const int16_t cx = b.size.w / 2;
-  char num[20];
-  prv_format_servings(num, sizeof(num), r->chosen_x100);
-  graphics_context_set_fill_color(ctx, UI_ACCENT);
-  // Up and down arrows above and below the number.
-  const GPoint up[] = {{cx, 32}, {(int16_t)(cx + 12), 46}, {(int16_t)(cx - 12), 46}};
-  const GPoint down[] = {{cx, 156}, {(int16_t)(cx + 12), 142}, {(int16_t)(cx - 12), 142}};
-  GPathInfo info = {.num_points = 3, .points = (GPoint *)up};
-  GPath *path = gpath_create(&info);
-  if (path) {
-    graphics_context_set_antialiased(ctx, true);
-    gpath_draw_filled(ctx, path);
-    gpath_destroy(path);
-  }
-  info.points = (GPoint *)down;
-  path = gpath_create(&info);
-  if (path) {
-    gpath_draw_filled(ctx, path);
-    gpath_destroy(path);
-  }
-  graphics_context_set_text_color(ctx, UI_FG);
-  graphics_draw_text(ctx, num, ui_font_digits_big(), GRect(0, 70, b.size.w, 44), GTextOverflowModeFill,
-                     GTextAlignmentCenter, NULL);
-  graphics_context_set_text_color(ctx, UI_MUTED);
-  graphics_draw_text(ctx, r->servtext[0] ? r->servtext : "servings", ui_font_text(), GRect(0, 112, b.size.w, 22),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-  graphics_draw_text(ctx, "Ingredient amounts follow.", ui_font_small(), GRect(UI_PAD, 172, b.size.w - 2 * UI_PAD, 20),
-                     GTextOverflowModeFill, GTextAlignmentCenter, NULL);
-}
-
-static void prv_serv_change(int32_t delta) {
-  Recipe *r = model_recipe();
-  // Whole servings: from 1.5, up goes to 2 and down to 1.
-  int32_t v = r->chosen_x100;
-  if (delta > 0) {
-    v = (v / 100 + 1) * 100;
-  } else {
-    v = v % 100 ? (v / 100) * 100 : v - 100;
-  }
-  if (v < 100 || v > MAX_SERVINGS) {
-    return;
-  }
-  r->chosen_x100 = v;
-  layer_mark_dirty(s_serv_layer);
-}
-
-static void prv_serv_up(ClickRecognizerRef recognizer, void *context) {
-  prv_serv_change(1);
-}
-
-static void prv_serv_down(ClickRecognizerRef recognizer, void *context) {
-  prv_serv_change(-1);
-}
-
-static void prv_serv_select(ClickRecognizerRef recognizer, void *context) {
-  window_stack_remove(s_serv_window, true);
-}
-
-static void prv_serv_click_config(void *context) {
-  window_single_repeating_click_subscribe(BUTTON_ID_UP, 150, prv_serv_up);
-  window_single_repeating_click_subscribe(BUTTON_ID_DOWN, 150, prv_serv_down);
-  window_single_click_subscribe(BUTTON_ID_SELECT, prv_serv_select);
-}
-
-static void prv_serv_load(Window *window) {
-  Layer *root = window_get_root_layer(window);
-  const GRect b = layer_get_bounds(root);
-  s_serv_status = ui_status_create(GRect(0, 0, b.size.w, UI_STATUS_H), "Servings");
-  s_serv_layer = layer_create(GRect(0, UI_STATUS_H, b.size.w, b.size.h - UI_STATUS_H));
-  layer_set_update_proc(s_serv_layer, prv_serv_update);
-  layer_add_child(root, s_serv_layer);
-  layer_add_child(root, s_serv_status);
-}
-
-static void prv_serv_unload(Window *window) {
-  layer_destroy(s_serv_layer);
-  ui_status_destroy(s_serv_status);
-  window_destroy(window);
-  s_serv_window = NULL;
+static void prv_servings_changed(int32_t value_x100, void *context) {
+  model_recipe()->chosen_x100 = value_x100;
 }
 
 static void prv_serv_push(void) {
-  s_serv_window = window_create();
-  window_set_background_color(s_serv_window, UI_BG);
-  window_set_click_config_provider(s_serv_window, prv_serv_click_config);
-  window_set_window_handlers(s_serv_window, (WindowHandlers){.load = prv_serv_load, .unload = prv_serv_unload});
-  window_stack_push(s_serv_window, true);
+  const Recipe *r = model_recipe();
+  stepper_win_push(&(StepperConfig){
+      .title = "Servings",
+      .unit = r->servtext[0] ? r->servtext : "servings",
+      .note = "Ingredient amounts follow.",
+      .value = r->chosen_x100,
+      .on_change = prv_servings_changed,
+  });
 }
 
 // Selection -------------------------------------------------------------------------------------
@@ -588,9 +497,7 @@ static void prv_unload(Window *window) {
 void recipe_win_push(uint32_t id, const char *name_hint, int resume_step) {
   // One recipe at a time: windows of the old one would show the new recipe's data.
   cook_win_close();
-  if (s_serv_window) {
-    window_stack_remove(s_serv_window, false);
-  }
+  stepper_win_close();
   if (s_window) {
     window_stack_remove(s_window, false);
   }

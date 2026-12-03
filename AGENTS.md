@@ -8,12 +8,13 @@ It targets emery (Pebble Time 2) only: it uses the speaker, the 200×228 layout 
 
 | Path | Runs in | Job |
 | --- | --- | --- |
-| `src/c/` | watch | Windows: `home_win.c`, `list_win.c`, `recipe_win.c` (with the servings stepper), `cook_win.c` (steps and the Done page), `timers_win.c`, `alert_win.c`, `msg_win.c`. State: `model.c` (settings, session, the loaded recipe), `timers.c` (timers, ticks, Wakeup). Other: `comm.c` (AppMessage), `alert.c` (vibration and speaker), `glance.c`, `ui.c` (colours, fonts, icons, formatting, status bar). |
+| `src/c/` | watch | Windows: `home_win.c`, `list_win.c`, `recipe_win.c`, `cook_win.c` (steps and the Done page), `timers_win.c`, `alert_win.c`, `msg_win.c`, `shop_win.c` (the shopping list), `shop_recipes_win.c` (recipes on the list), `stepper_win.c` (servings), `confirm_win.c` (yes or no). State: `model.c` (settings, session, the loaded recipe), `timers.c` (timers, ticks, Wakeup), `shop.c` (the shopping list on the watch, its loads and changes). Other: `comm.c` (AppMessage), `alert.c` (vibration and speaker), `glance.c`, `ui.c` (colours, fonts, icons, formatting, status bar, toasts). |
 | `src/pkjs/index.js` | PebbleKit JS on the phone | XHR to Tandoor, the AppMessage queue, the settings page's requests, `localStorage`. |
 | `src/pkjs/tandoor.js` | PebbleKit JS and Node | Pure functions: URLs, records, HTML to text, durations, truncation, chunking, errors. |
+| `src/pkjs/shopping.js` | PebbleKit JS and Node | Pure functions for the shopping list: Tandoor entries to rows and records, the phone's copy, the queue of checks. |
 | `src/config.html` | bundled settings page | One file with inline script. Talks to PKJS through `Pebble.sendMessage('pkjs', …)`. |
-| `test/` | Node | Tests of `tandoor.js`. |
-| `tools/mock-tandoor/` | Python | A fake Tandoor server with fixture recipes, for the emulator. |
+| `test/` | Node | Tests of `tandoor.js` and `shopping.js`. |
+| `tools/mock-tandoor/` | Python | A fake Tandoor server with fixture recipes and a shopping list, for the emulator. |
 | `docs/screenshots/` | | README screenshots (`pebble screenshot --scale 2`) taken in the emulator against the mock server, never a real account. Retake the affected ones after a visible UI change; `oxipng -o max --strip safe` them. |
 | `resources/icons/` | | SVG sources of the icons. `icons` (devenv script, runs `tools/icons.sh`) renders them to `resources/images/` and `appstore/`. |
 | `devenv.nix`, `devenv.yaml`, `.envrc` | | Dev shell: Node.js, pebble-tool, the emulator's libraries, linters, git hooks, the icon renderer. |
@@ -50,7 +51,7 @@ Setup problems seen on this machine:
 
 ## Verifying a change
 
-- PKJS logic: run `npm test`, and add or change a test in `test/tandoor.test.cjs` for new behaviour.
+- PKJS logic: run `npm test`, and add or change a test in `test/tandoor.test.cjs` or `test/shopping.test.cjs` for new behaviour.
 - Watch app: start `tools/mock-tandoor/server.py`, point the settings page at `http://127.0.0.1:8765` with token `mock-token`, then build, install, take screenshots and press through the changed screens. `--delay MS` on the mock slows every answer, to see loading states.
 - Timers: a step whose text says "5 seconds" gets a 5-second timer, which is the quickest way to see the alert. To test the Wakeup, start a timer, press Back until the app closes, and wait.
 - Watch the heap line `pebble logs` prints when the app closes: `Still allocated <0B>` means every window and layer was freed.
@@ -60,8 +61,8 @@ Setup problems seen on this machine:
 
 ### Watch and phone contract
 
-- `Cmd` numbers, list kinds, error codes and record fields are defined in three places: `src/c/comm.h` and `comm.c`, `src/pkjs/tandoor.js` and `index.js`, and the Messages section of `docs/design.md`. Change all three together.
-- String limits are in `model.h` (buffer sizes, one byte more than PKJS sends) and in `tandoor.js` (cut sizes). PKJS cuts every string on a UTF-8 character boundary.
+- `Cmd` numbers, list kinds, error codes and record fields are defined in three places: `src/c/comm.h` and `comm.c` (and `shop.h` for the shopping list), `src/pkjs/tandoor.js`, `shopping.js` and `index.js`, and the Messages section of `docs/design.md`. Change all three together.
+- String limits are in `model.h` (buffer sizes, one byte more than PKJS sends) and in `tandoor.js` (cut sizes); the shopping list's are in `shopping.js` (`LIMIT`) and its counts in `shop.c` (`MAX_*`). PKJS cuts every string on a UTF-8 character boundary.
 - Records use `\x1f` between fields and `\x1e` after each record. PKJS removes control characters from fields, so these never appear inside text.
 - The watch holds its messages until PKJS sends `READY`, or for 6 seconds. PKJS sends one AppMessage at a time, because a second one in flight is rejected.
 - Every request carries `Req`; answers echo it. The watch drops answers it no longer waits for. A request without an answer for 25 seconds shows "Your phone didn't answer".
@@ -77,6 +78,12 @@ Setup problems seen on this machine:
 - One recipe is loaded at a time (`model_recipe()`). `recipe_win_push` closes the cooking window, the servings stepper and the old recipe window before loading another recipe.
 - Windows that need a second tick register with `timers_observe` in `.appear` and unregister in `.disappear`, so a covered window doesn't redraw.
 - `ui_icon_draw` repaints an icon's palette on every call; never hand an icon bitmap to a layer that draws it later (ActionBarLayer, BitmapLayer).
+
+### Shopping list
+
+- A `SHOP_ACT` names a row or recipe by the list number (`Id`) and index of the `SHOP` it came from. PKJS keeps the last two lists; an older number gets error 7 and the watch reloads.
+- Only ticks are answered before Tandoor answers: PKJS queues them in `shoppingQueue`. Every other change waits for Tandoor, then changes the phone's copy the same way.
+- Action menus show strings from the shopping list. Call `shop_hold` before opening one and `shop_release` when it closes, so a list that arrives meanwhile waits.
 
 ## Conventions
 

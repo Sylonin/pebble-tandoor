@@ -763,8 +763,8 @@ test('errorFor maps HTTP statuses and network failures to the watch\'s error cod
 
 test('errorFor words a refused token, a read only token and a wrong address for their place', () => {
   assert.match(t.errorFor(401).text, /token/);
-  assert.match(t.errorFor(403, 'cook').text, /read write/);
-  assert.match(t.errorFor(401, 'cook').text, /refused/);
+  assert.match(t.errorFor(403, 'write').text, /read write/);
+  assert.match(t.errorFor(401, 'write').text, /refused/);
   assert.match(t.errorFor(401, 'save').text, /read write/);
   assert.match(t.errorFor(404, 'save').text, /address/);
   assert.match(t.errorFor(-1, 'save').text, /look like a Tandoor server/);

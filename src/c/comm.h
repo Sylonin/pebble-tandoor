@@ -19,6 +19,7 @@
 #define ERR_NOT_FOUND 4
 #define ERR_SERVER 5
 #define ERR_VOICE 6
+#define ERR_STALE 7
 
 void comm_init(void);
 void comm_deinit(void);
@@ -27,3 +28,7 @@ void comm_deinit(void);
 uint32_t comm_request_list(uint8_t kind, uint32_t id, uint16_t page, const char *query);
 uint32_t comm_request_recipe(uint32_t id);
 uint32_t comm_send_cooked(uint32_t id, int32_t servings_x100);
+// The shopping list; `from_copy` lets the phone answer from its copy instead of asking Tandoor.
+uint32_t comm_request_shopping(bool from_copy);
+// A change to the shopping list (SHOP_ACT): `list` and `index` as the phone numbered them.
+uint32_t comm_send_shop_act(uint8_t act, uint32_t list, uint16_t index, int32_t value);

@@ -7,13 +7,15 @@
 #include "list_win.h"
 #include "model.h"
 #include "recipe_win.h"
+#include "shop.h"
 #include "ui.h"
 
 // The biggest message is a STEP: up to 1800 bytes of text, a name and a few integers.
 #define INBOX_SIZE 2400
 #define OUTBOX_SIZE 256
 
-#define QUEUE_LEN 4
+// Checks on the shopping list come quickly one after the other.
+#define QUEUE_LEN 8
 #define MAX_RETRIES 2
 #define RETRY_MS 400
 // How long to wait for READY before sending anyway: a phone app that kept the JavaScript running
@@ -22,13 +24,15 @@
 // PKJS gives up on Tandoor after 15 s; this covers a phone that never answers at all.
 #define ANSWER_WAIT_S 25
 #define WATCHDOG_MS 5000
-#define MAX_PENDING 4
+#define MAX_PENDING 8
 
 enum {
   CmdHello = 1,
   CmdList = 2,
   CmdRecipe = 3,
   CmdCooked = 4,
+  CmdShopping = 5,
+  CmdShopAct = 6,
   CmdReady = 10,
   CmdStatus = 11,
   CmdSettings = 12,
@@ -39,15 +43,19 @@ enum {
   CmdDone = 17,
   CmdError = 18,
   CmdResult = 19,
+  CmdShop = 20,
+  CmdShopSync = 21,
 };
 
 typedef struct {
   uint8_t cmd;
   uint8_t kind;
+  uint8_t flags;
   uint16_t page;
+  uint16_t index;
   uint32_t req;
   uint32_t id;
-  int32_t servings;
+  int32_t value;
   char query[QUERY_LEN];
 } OutMsg;
 
@@ -107,7 +115,13 @@ static void prv_dispatch_error(uint32_t req, uint8_t cmd, uint8_t code, const ch
       }
       break;
     case CmdCooked: cook_win_on_result(req, code, text); break;
-    default: break;
+    case CmdShopping: shop_on_error(req, code, text); break;
+    case CmdShopAct: shop_on_result(req, code, text); break;
+    default:
+      // A request no longer pending: each ignores one that isn't its own.
+      list_win_on_error(req, code, text);
+      shop_on_error(req, code, text);
+      break;
   }
 }
 
@@ -228,7 +242,14 @@ static void prv_pump(void) {
     case CmdRecipe: dict_write_int32(iter, MESSAGE_KEY_Id, (int32_t)m->id); break;
     case CmdCooked:
       dict_write_int32(iter, MESSAGE_KEY_Id, (int32_t)m->id);
-      dict_write_int32(iter, MESSAGE_KEY_Servings, m->servings);
+      dict_write_int32(iter, MESSAGE_KEY_Servings, m->value);
+      break;
+    case CmdShopping: dict_write_uint8(iter, MESSAGE_KEY_Flags, m->flags); break;
+    case CmdShopAct:
+      dict_write_uint8(iter, MESSAGE_KEY_Kind, m->kind);
+      dict_write_int32(iter, MESSAGE_KEY_Id, (int32_t)m->id);
+      dict_write_int32(iter, MESSAGE_KEY_Index, m->index);
+      dict_write_int32(iter, MESSAGE_KEY_Value, m->value);
       break;
     default: break;
   }
@@ -272,7 +293,15 @@ uint32_t comm_request_recipe(uint32_t id) {
 }
 
 uint32_t comm_send_cooked(uint32_t id, int32_t servings_x100) {
-  return prv_enqueue((OutMsg){.cmd = CmdCooked, .id = id, .servings = servings_x100});
+  return prv_enqueue((OutMsg){.cmd = CmdCooked, .id = id, .value = servings_x100});
+}
+
+uint32_t comm_request_shopping(bool from_copy) {
+  return prv_enqueue((OutMsg){.cmd = CmdShopping, .flags = from_copy ? 1 : 0});
+}
+
+uint32_t comm_send_shop_act(uint8_t act, uint32_t list, uint16_t index, int32_t value) {
+  return prv_enqueue((OutMsg){.cmd = CmdShopAct, .kind = act, .id = list, .index = index, .value = value});
 }
 
 static void prv_outbox_sent(DictionaryIterator *iter, void *context) {
@@ -375,11 +404,26 @@ static void prv_inbox_received(DictionaryIterator *iter, void *context) {
     case CmdDone:
       prv_handle_recipe(cmd, req, iter);
       break;
+    case CmdShop: {
+      const bool done = prv_int(iter, MESSAGE_KEY_Done, 1) != 0;
+      if (done) {
+        prv_pending_remove(req);
+      } else {
+        prv_pending_touch(req);
+      }
+      shop_on_items(req, (uint32_t)prv_int(iter, MESSAGE_KEY_Id, 0), prv_str(iter, MESSAGE_KEY_Data), done,
+                    (uint8_t)prv_int(iter, MESSAGE_KEY_Flags, 0), prv_int(iter, MESSAGE_KEY_Time1, 0));
+      break;
+    }
+    case CmdShopSync:
+      shop_on_sync((uint8_t)prv_int(iter, MESSAGE_KEY_State, 0), prv_str(iter, MESSAGE_KEY_Text),
+                   (uint8_t)prv_int(iter, MESSAGE_KEY_Flags, 0));
+      break;
     case CmdError:
     case CmdResult: {
       const uint8_t code = (uint8_t)prv_int(iter, MESSAGE_KEY_State, ERR_SERVER);
       const char *text = prv_str(iter, MESSAGE_KEY_Text);
-      uint8_t sent = CmdList;
+      uint8_t sent = 0;
       for (int i = 0; i < MAX_PENDING; i++) {
         if (s_pending[i].req == req) {
           sent = s_pending[i].cmd;
@@ -388,10 +432,13 @@ static void prv_inbox_received(DictionaryIterator *iter, void *context) {
       if (req == s_recipe_req) {
         sent = CmdRecipe;
       }
-      if (cmd == CmdResult) {
-        sent = CmdCooked;
-      }
       prv_pending_remove(req);
+      if (cmd == CmdResult) {
+        // RESULT answers COOKED and SHOP_ACT; each ignores a request that isn't its own.
+        cook_win_on_result(req, code, text);
+        shop_on_result(req, code, text);
+        break;
+      }
       prv_dispatch_error(req, sent, code, text);
       break;
     }

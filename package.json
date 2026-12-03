@@ -60,7 +60,8 @@
       "Sub",
       "Flags",
       "Backlight",
-      "Sound"
+      "Sound",
+      "Value"
     ],
     "resources": {
       "media": [
@@ -218,6 +219,42 @@
           "type": "bitmap",
           "name": "ICON_EMPTY",
           "file": "images/icon_empty.png",
+          "memoryFormat": "2BitPalette"
+        },
+        {
+          "type": "bitmap",
+          "name": "ICON_CART",
+          "file": "images/icon_cart.png",
+          "memoryFormat": "2BitPalette"
+        },
+        {
+          "type": "bitmap",
+          "name": "ICON_STORE",
+          "file": "images/icon_store.png",
+          "memoryFormat": "2BitPalette"
+        },
+        {
+          "type": "bitmap",
+          "name": "ICON_REFRESH",
+          "file": "images/icon_refresh.png",
+          "memoryFormat": "2BitPalette"
+        },
+        {
+          "type": "bitmap",
+          "name": "ICON_CANCEL",
+          "file": "images/icon_cancel.png",
+          "memoryFormat": "2BitPalette"
+        },
+        {
+          "type": "bitmap",
+          "name": "ICON_TRASH",
+          "file": "images/icon_trash.png",
+          "memoryFormat": "2BitPalette"
+        },
+        {
+          "type": "bitmap",
+          "name": "ICON_IGNORE",
+          "file": "images/icon_ignore.png",
           "memoryFormat": "2BitPalette"
         }
       ]

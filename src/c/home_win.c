@@ -5,6 +5,7 @@
 #include "model.h"
 #include "msg_win.h"
 #include "recipe_win.h"
+#include "shop_win.h"
 #include "timers.h"
 #include "timers_win.h"
 #include "ui.h"
@@ -18,6 +19,7 @@ typedef enum {
   RowResume,
   RowTimers,
   RowPlan,
+  RowShopping,
   RowSearch,
   RowRecent,
   RowBooks,
@@ -32,11 +34,21 @@ typedef struct {
   const char *title;
 } BrowseRow;
 
-static const BrowseRow BROWSE[] = {
-    {RowPlan, IconPlan, "Meal plan"},     {RowSearch, IconSearch, "Search"}, {RowRecent, IconRecent, "Recent"},
-    {RowBooks, IconBook, "Books"},        {RowKeywords, IconTag, "Keywords"}, {RowAll, IconAll, "All recipes"},
-    {RowRandom, IconRandom, "Surprise me"},
+enum { SectionCooking, SectionPlanning, SectionRecipes, SectionCount };
+
+static const BrowseRow PLANNING[] = {
+    {RowPlan, IconPlan, "Meal plan"},
+    {RowShopping, IconCart, "Shopping list"},
 };
+
+static const BrowseRow RECIPES[] = {
+    {RowSearch, IconSearch, "Search"}, {RowRecent, IconRecent, "Recent"}, {RowBooks, IconBook, "Books"},
+    {RowKeywords, IconTag, "Keywords"}, {RowAll, IconAll, "All recipes"}, {RowRandom, IconRandom, "Surprise me"},
+};
+
+static const BrowseRow *prv_browse(const MenuIndex *index) {
+  return index->section == SectionPlanning ? &PLANNING[index->row] : &RECIPES[index->row];
+}
 
 static Window *s_window;
 static Layer *s_status;
@@ -60,22 +72,26 @@ static void prv_rebuild(void) {
 // Menu ------------------------------------------------------------------------------------------
 
 static uint16_t prv_sections(MenuLayer *menu, void *context) {
-  return 2;
+  return SectionCount;
 }
 
 static uint16_t prv_rows(MenuLayer *menu, uint16_t section, void *context) {
-  return section == 0 ? s_cook_count : ARRAY_LENGTH(BROWSE);
+  switch (section) {
+    case SectionCooking: return s_cook_count;
+    case SectionPlanning: return ARRAY_LENGTH(PLANNING);
+    default: return ARRAY_LENGTH(RECIPES);
+  }
 }
 
 static int16_t prv_header_height(MenuLayer *menu, uint16_t section, void *context) {
-  if (section == 0) {
+  if (section == SectionCooking) {
     return (int16_t)(HERO_H + (s_cook_count ? LABEL_H : 0));
   }
   return LABEL_H + 4;
 }
 
 static int16_t prv_cell_height(MenuLayer *menu, MenuIndex *index, void *context) {
-  return index->section == 0 ? COOK_ROW_H : ROW_H;
+  return index->section == SectionCooking ? COOK_ROW_H : ROW_H;
 }
 
 static const char *prv_greeting(void) {
@@ -100,8 +116,8 @@ static void prv_draw_header(GContext *ctx, const Layer *cell, uint16_t section, 
   const GRect b = layer_get_bounds(cell);
   graphics_context_set_fill_color(ctx, UI_BG);
   graphics_fill_rect(ctx, b, 0, GCornerNone);
-  if (section == 1) {
-    ui_draw_section_header(ctx, cell, "RECIPES");
+  if (section != SectionCooking) {
+    ui_draw_section_header(ctx, cell, section == SectionPlanning ? "PLANNING & SHOPPING" : "RECIPES");
     return;
   }
   graphics_context_set_text_color(ctx, UI_FG);
@@ -122,8 +138,9 @@ static void prv_draw_header(GContext *ctx, const Layer *cell, uint16_t section, 
 }
 
 static void prv_draw_row(GContext *ctx, const Layer *cell, MenuIndex *index, void *context) {
-  if (index->section == 1) {
-    ui_draw_row(ctx, cell, BROWSE[index->row].icon, BROWSE[index->row].title, NULL);
+  if (index->section != SectionCooking) {
+    const BrowseRow *row = prv_browse(index);
+    ui_draw_row(ctx, cell, row->icon, row->title, NULL);
     return;
   }
   char sub[64];
@@ -200,7 +217,7 @@ static void prv_search(void) {
 // Selection -------------------------------------------------------------------------------------
 
 static void prv_select(MenuLayer *menu, MenuIndex *index, void *context) {
-  const RowKind kind = index->section == 0 ? s_cook_rows[index->row] : BROWSE[index->row].kind;
+  const RowKind kind = index->section == SectionCooking ? s_cook_rows[index->row] : prv_browse(index)->kind;
   switch (kind) {
     case RowResume: {
       const Session *session = model_session();
@@ -211,6 +228,7 @@ static void prv_select(MenuLayer *menu, MenuIndex *index, void *context) {
     }
     case RowTimers: timers_win_push(); break;
     case RowPlan: list_win_push(KIND_PLAN, 0, "Meal plan", NULL); break;
+    case RowShopping: shop_win_push(); break;
     case RowSearch: prv_search(); break;
     case RowRecent: list_win_push(KIND_RECENT, 0, "Recent", NULL); break;
     case RowBooks: list_win_push(KIND_BOOKS, 0, "Books", NULL); break;
@@ -222,7 +240,7 @@ static void prv_select(MenuLayer *menu, MenuIndex *index, void *context) {
 
 // Long Select on "Continue cooking" forgets the session.
 static void prv_select_long(MenuLayer *menu, MenuIndex *index, void *context) {
-  if (index->section == 0 && s_cook_rows[index->row] == RowResume) {
+  if (index->section == SectionCooking && s_cook_rows[index->row] == RowResume) {
     model_session_clear();
     prv_rebuild();
     menu_layer_reload_data(s_menu);

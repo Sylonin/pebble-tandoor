@@ -2,8 +2,8 @@
 
 Tandoor for Pebble has three parts:
 
-- The watch app (`src/c/`) shows menus, the recipe, the cooking steps and the timers. It keeps the timers and the cooking session in persistent storage, so they survive the app closing.
-- PebbleKit JS on the phone (`src/pkjs/`) talks to the Tandoor REST API and turns its JSON into small AppMessages. It keeps the server address, the API token and the settings in `localStorage`.
+- The watch app (`src/c/`) shows menus, the recipe, the cooking steps, the timers and the shopping list. It keeps the timers and the cooking session in persistent storage, so they survive the app closing.
+- PebbleKit JS on the phone (`src/pkjs/`) talks to the Tandoor REST API and turns its JSON into small AppMessages. It keeps the server address, the API token, the settings and a copy of the shopping list in `localStorage`.
 - The settings page (`src/config.html`) asks for the server address and the API token, tests them and saves them through PKJS.
 
 The watch never talks to the network. PKJS never decides what the watch shows; it answers requests.
@@ -12,13 +12,17 @@ The watch never talks to the network. PKJS never decides what the watch shows; i
 
 | Screen | File | What it shows | Buttons |
 | --- | --- | --- | --- |
-| Home | `home_win.c` | A "Cooking" section with the session to resume and the running timers, then the ways to browse: Meal plan, Search, Recent, Books, Keywords, All recipes, Surprise me. A setup card when PKJS reports no server. | Select opens a row. |
+| Home | `home_win.c` | A "Cooking" section with the session to resume and the running timers, a "Planning & shopping" section (Meal plan, Shopping list), then the ways to browse recipes: Search, Recent, Books, Keywords, All recipes, Surprise me. A setup card when PKJS reports no server. | Select opens a row. |
 | List | `list_win.c` | One list of recipes, books, keywords or meal plan entries, loaded 20 at a time. The next page loads when the last row is reached. | Select opens the row: a recipe, a book, a keyword folder or a keyword. |
 | Recipe | `recipe_win.c` | A header with the name, times and servings, a Start cooking row, a servings row, the ingredients (a checklist scaled to the servings) and the step list. | Select on Start starts at step 1; on Servings opens the servings stepper; on an ingredient ticks it; on a step starts cooking at that step. |
+| Servings | `stepper_win.c` | A number between Up and Down arrows, used for a recipe's servings and for the servings of a recipe on the shopping list. | Up and Down change it, Select closes it. A recipe's servings change at once; a shopping list recipe's servings are only saved by Select, so Back cancels. |
 | Cook | `cook_win.c` | One step: progress bar, step number and name, the instruction in large type, the step's ingredients and a timer card. | Up and Down scroll; past the top or bottom they move to the previous or next step. Select starts, pauses or resumes the step's timer, or moves on when the step has none. Long Select opens the step menu. |
 | Done | `cook_win.c` | The last page after the last step. | Select logs the cook in Tandoor (once), Back returns. |
 | Timers | `timers_win.c` | Every timer with a live countdown. | Select opens the timer menu: pause or resume, add a minute, go to the step, cancel. |
 | Alert | `alert_win.c` | A finished timer: full screen, vibration and a chime on the speaker until dismissed. | Up adds a minute, Select dismisses, Down opens the step. |
+| Shopping | `shop_win.c` | The shopping list. Top rows: a summary (count to buy, when the list was loaded), the store and the list filter (when Tandoor has stores or lists) and the recipes on the list. Then one row per food, in sections: one per supermarket category, Later, Completed. | Select on a food ticks or unticks it; on the summary loads the list again; on Store or List opens a picker; on Recipes opens On the list. Long Select on a food opens its menu: Shop later or Shop now, Move to category, Move to list, Never auto-add, Delete (Uncheck and Delete on a ticked food). |
+| On the list | `shop_recipes_win.c` | The recipes with items on the shopping list, with their servings and meal plan day. | Select opens the menu: Open recipe, Change servings, Remove from list. |
+| Confirm | `confirm_win.c` | An icon, a question and what will happen, before Delete, Never auto-add and Remove from list. | Up confirms; Down and Back cancel. |
 
 The status bar on every screen but the alert shows the time, and the next timer as an orange pill.
 
@@ -40,6 +44,33 @@ Fonts: Gothic 24 Bold for titles, Gothic 18 Bold and Gothic 14 for menu rows, Go
 
 `model.c` stores the recipe id, the name, the step and the servings of the last recipe cooked. Home offers to resume it; the recipe is fetched again, since a recipe doesn't fit in persistent storage. The session ends on the Done page or after 12 hours.
 
+## Shopping list
+
+PKJS loads every unchecked entry, plus the entries checked in the last days that Tandoor returns (`GET /api/shopping-list-entry/`, 200 per page, up to 5 pages), with the stores, the lists, the categories and the user's "Shop later" delay. `shopping.js` turns them into rows, the way Tandoor's web list shows them:
+
+- One row per food and section. Amounts are summed per unit (`1, 500 g`). A lone `1` without a unit isn't shown. The food's plural name is used when the amount is above 1.
+- To buy: one section per supermarket category. Entries without a category come first, then the categories in the selected store's order, then the others by name.
+- Later: entries whose `delay_until` is in the future, with the time it ends.
+- Completed: checked entries, the 30 most recent first.
+- The list filter keeps the entries on one list, or those on no list. The store and the filter are phone preferences; Tandoor doesn't store them.
+- At most 200 rows. The recipes come from the unchecked entries, each once.
+
+Ticking is offline-first. The watch ticks the row at once, and PKJS updates its copy, queues `{ids, checked}` and answers at once. The queue goes to `POST /api/shopping-list-entry/bulk/` oldest first: before each load, on `READY`, and every 30 seconds while checks wait. When Tandoor is out of reach (no answer, 429 or 5xx), checks stay queued and the summary says "Waiting to sync". When Tandoor refuses one, PKJS drops it and sends `SHOP_SYNC` with the error. The watch vibrates, shows the error and loads the list again. When Tandoor can't be reached, PKJS sends its copy with the offline flag, and the summary says "Offline · saved <time>".
+
+The other changes need Tandoor to answer. Once it has, PKJS changes its copy the same way and the watch reloads the list from the copy:
+
+| Change | Tandoor request |
+| --- | --- |
+| Shop later / Shop now | `PATCH /api/shopping-list-entry/<id>/` with `delay_until` now plus the user's `default_delay` hours, or `null` |
+| Delete | `DELETE /api/shopping-list-entry/<id>/` for each entry (404 counts as done) |
+| Never auto-add | `PUT /api/food/batch_update/` `{foods: [id], ignore_shopping: true}`, then the entries are checked |
+| Move to category | `PUT /api/food/batch_update/` `{foods: [id], category}` |
+| Move to list | `POST /api/shopping-list-entry/bulk/` with `shopping_lists_set: [id]`, or `shopping_lists_remove_all` for No list |
+| Change servings | `PATCH /api/shopping-list-recipe/<id>/` `{servings}`. Tandoor scales the entries, so the next list comes from Tandoor. |
+| Remove from list | `DELETE /api/shopping-list-recipe/<id>/`, which deletes its entries too |
+
+There is no way to add items from the watch.
+
 ## Messages
 
 Every message has `Cmd`. Requests from the watch carry `Req`, a number that grows with each request; PKJS copies it into every answer. The watch drops answers whose `Req` is not the one it waits for, so a list the user left doesn't fill the next one.
@@ -54,6 +85,8 @@ PKJS sends one AppMessage at a time (a second one in flight is rejected). The wa
 | 2 | LIST | `Req`, `Kind`, `Id`, `Page` (from 1), `Query` (search only) | `ITEMS` chunks, or `ERROR` |
 | 3 | RECIPE | `Req`, `Id` (0: a random recipe) | `RECIPE`, `INGREDIENTS` chunks, one `STEP` per step, `DONE`; or `ERROR` |
 | 4 | COOKED | `Req`, `Id`, `Servings` (×100) | `RESULT`. PKJS posts `{recipe, servings}` to `/api/cook-log/`, leaving out `servings` when it is 0. |
+| 5 | SHOPPING | `Req`, `Flags` (bit 0: from the phone's copy, without asking Tandoor) | `SHOP` chunks, or `ERROR` |
+| 6 | SHOP_ACT | `Req`, `Kind`, `Id` (the list number of the `SHOP` it refers to), `Index` (row or recipe index in that list), `Value` | `RESULT`, at once for ticks; see Shopping list |
 
 ### Phone to watch
 
@@ -69,8 +102,27 @@ PKJS sends one AppMessage at a time (a second one in flight is rejected). The wa
 | 17 | DONE | `Req` |
 | 18 | ERROR | `Req`, `State` (error code), `Text` (one sentence for the user) |
 | 19 | RESULT | `Req`, `State` (0 or an error code), `Text` |
+| 20 | SHOP | `Req`, `Id` (list number), `Data` (records), `Done` (1 on the last chunk), `Flags` (bit 0: offline copy, bit 1: checks wait to sync), `Time1` (when the list was loaded from Tandoor, Unix seconds) |
+| 21 | SHOP_SYNC | `State` (0 or the error code of a refused check), `Text`, `Flags` (bit 0: checks still wait) |
 
-Error codes: 1 not set up, 2 server unreachable, 3 token refused (401 or 403), 4 not found, 5 server error or unreadable answer, 6 voice search failed (watch only). A 404 on a list page after the first means the list ended: PKJS answers an empty last page.
+Error codes: 1 not set up, 2 server unreachable, 3 token refused (401 or 403; a 403 on a change says the token is read-only), 4 not found, 5 server error or unreadable answer, 6 voice search failed (watch only), 7 the shopping list changed (an action named a list or row PKJS no longer has). A 404 on a list page after the first means the list ended: PKJS answers an empty last page.
+
+SHOP_ACT kinds and their `Value`:
+
+| Kind | Name | `Value` |
+| --- | --- | --- |
+| 1, 2 | CHECK, UNCHECK | |
+| 3, 4 | LATER, NOW | |
+| 5 | DELETE | |
+| 6 | IGNORE (never auto-add) | |
+| 7 | CATEGORY | category id |
+| 8 | LIST | list id, 0 for no list |
+| 9 | SERVINGS (recipe index) | servings ×100 |
+| 10 | REMOVE (recipe index) | |
+| 11 | STORE | store id, 0 for any store |
+| 12 | FILTER | list id, 0 for all lists, -1 for entries on no list |
+
+PKJS keeps the last two lists it sent, so an action on a list that was just replaced still finds its entries.
 
 ### List kinds
 
@@ -110,6 +162,19 @@ Ingredient record: `step`, `flags`, `amount`, `unit`, `unit plural`, `food`, `fo
 - `amount`: the amount ×1000, rounded. The watch scales it to the chosen servings and formats it.
 - Plural fields are empty when Tandoor has none.
 
+Shopping records, in `SHOP`'s `Data`, first letter is the type:
+
+| type | Fields |
+| --- | --- |
+| `m` | store: `id` (0 "Any store"), `name`, `selected` (0 or 1) |
+| `l` | list filter: `id` (0 "All lists", -1 "No list"), `name`, `selected` |
+| `c` | category: `id`, `name` |
+| `r` | recipe on the list: `index`, `recipe id`, `name`, `servings` (×100), `info` (`Today · Dinner` for a meal plan entry) |
+| `s` | section: `kind` (0 to buy, 1 later, 2 completed), `title` |
+| `f` | food: `row`, `food id`, `flags` (bit 0 checked, bit 1 later), `until` (Unix seconds, for later), `name`, `amount`, `info` (the recipes it is for) |
+
+Food rows follow their section. Stores and lists are only sent when Tandoor has some.
+
 ### Limits
 
 PKJS cuts every string to these sizes in bytes on a UTF-8 character boundary, so the watch's buffers (in `model.h`, which hold one more byte for the terminator) always fit.
@@ -124,6 +189,8 @@ PKJS cuts every string to these sizes in bytes on a UTF-8 character boundary, so
 | steps / ingredients per recipe | 40 / 80 |
 | `Data` per message | 1400 |
 | ERROR and RESULT text / STATUS host | 95 / 47 |
+| shopping food / amount / info / section / option / recipe | 47 / 31 / 47 / 31 / 31 / 63 |
+| shopping rows / completed rows / recipes / categories / stores / lists | 200 / 30 / 30 / 40 / 10 / 10 |
 
 The watch's inbox is 2400 bytes.
 
@@ -152,6 +219,11 @@ Bump `STORAGE_VERSION` in `model.c` when a stored struct changes; older data is 
 | `server` | Base URL without a trailing slash |
 | `token` | API token |
 | `settings` | JSON `{backlight, sound}` |
+| `shopping` | The shopping list copy: entries trimmed to what the app uses, stores, lists, categories, the "Shop later" delay, when it was loaded, and whether it is stale |
+| `shoppingQueue` | Ticks Tandoor hasn't confirmed: `[{ids, checked, at}]` |
+| `shoppingPrefs` | JSON `{store, filter}` |
+
+Saving another server address forgets the three shopping keys.
 
 ### Settings page requests (`Pebble.sendMessage('pkjs', …)`)
 

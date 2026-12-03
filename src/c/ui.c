@@ -32,6 +32,12 @@ static const uint32_t ICON_RESOURCES[IconCount] = {
     [IconSetup] = RESOURCE_ID_ICON_SETUP,
     [IconOffline] = RESOURCE_ID_ICON_OFFLINE,
     [IconEmpty] = RESOURCE_ID_ICON_EMPTY,
+    [IconCart] = RESOURCE_ID_ICON_CART,
+    [IconStore] = RESOURCE_ID_ICON_STORE,
+    [IconRefresh] = RESOURCE_ID_ICON_REFRESH,
+    [IconCancel] = RESOURCE_ID_ICON_CANCEL,
+    [IconTrash] = RESOURCE_ID_ICON_TRASH,
+    [IconIgnore] = RESOURCE_ID_ICON_IGNORE,
 };
 
 static GBitmap *s_icons[IconCount];
@@ -241,6 +247,36 @@ void ui_format_amount(char *buf, size_t size, int32_t milli) {
   }
 }
 
+void ui_format_x100(char *buf, size_t size, int32_t x100) {
+  if (x100 % 100 == 0) {
+    snprintf(buf, size, "%d", (int)(x100 / 100));
+  } else if (x100 % 10 == 0) {
+    snprintf(buf, size, "%d.%d", (int)(x100 / 100), (int)((x100 % 100) / 10));
+  } else {
+    snprintf(buf, size, "%d.%02d", (int)(x100 / 100), (int)(x100 % 100));
+  }
+}
+
+void ui_format_time(char *buf, size_t size, time_t when) {
+  const time_t now = time(NULL);
+  const struct tm today = *localtime(&now);
+  const struct tm at = *localtime(&when);
+  const bool h24 = clock_is_24h_style();
+  char clock[12];
+  strftime(clock, sizeof(clock), h24 ? "%H:%M" : "%I:%M %p", &at);
+  // "9:05 AM", not "09:05 AM".
+  const char *c = (!h24 && clock[0] == '0') ? clock + 1 : clock;
+  // Days apart, near enough across a new year for "within a week".
+  const int days = (at.tm_year - today.tm_year) * 365 + at.tm_yday - today.tm_yday;
+  if (days == 0) {
+    snprintf(buf, size, "%s", c);
+    return;
+  }
+  char day[12];
+  strftime(day, sizeof(day), (days > -7 && days < 7) ? "%a" : "%d %b", &at);
+  snprintf(buf, size, "%s %s", day[0] == '0' ? day + 1 : day, c);
+}
+
 // Drawing -------------------------------------------------------------------------------------
 
 void ui_draw_loading(GContext *ctx, GRect rect, uint8_t frame) {
@@ -282,7 +318,8 @@ void ui_style_menu(MenuLayer *menu) {
   menu_layer_set_highlight_colors(menu, UI_ACCENT, GColorBlack);
 }
 
-void ui_draw_row(GContext *ctx, const Layer *cell, IconId icon, const char *title, const char *subtitle) {
+void ui_draw_row_colored(GContext *ctx, const Layer *cell, IconId icon, const char *title, const char *subtitle,
+                         GColor sub_color) {
   const GRect b = layer_get_bounds(cell);
   const bool hi = menu_cell_layer_is_highlighted(cell);
   int16_t x = UI_PAD;
@@ -302,10 +339,32 @@ void ui_draw_row(GContext *ctx, const Layer *cell, IconId icon, const char *titl
   graphics_draw_text(ctx, title, ui_font_row(), GRect(x, y, w, title_h + 2), GTextOverflowModeTrailingEllipsis,
                      GTextAlignmentLeft, NULL);
   if (has_sub) {
-    graphics_context_set_text_color(ctx, hi ? GColorBlack : UI_MUTED);
+    graphics_context_set_text_color(ctx, hi ? GColorBlack : sub_color);
     graphics_draw_text(ctx, subtitle, ui_font_small(), GRect(x, (int16_t)(y + title_h), w, 18),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   }
+}
+
+void ui_draw_row(GContext *ctx, const Layer *cell, IconId icon, const char *title, const char *subtitle) {
+  ui_draw_row_colored(ctx, cell, icon, title, subtitle, UI_MUTED);
+}
+
+void ui_draw_row_value(GContext *ctx, const Layer *cell, IconId icon, const char *title, const char *value) {
+  const GRect b = layer_get_bounds(cell);
+  const bool hi = menu_cell_layer_is_highlighted(cell);
+  const GSize isz = ui_icon_size(icon);
+  const int16_t x = (int16_t)(UI_PAD + isz.w + UI_PAD);
+  ui_icon_draw(ctx, icon, GPoint(UI_PAD, (int16_t)((b.size.h - isz.h) / 2)), hi ? GColorBlack : UI_ACCENT);
+  const GSize tsz = graphics_text_layout_get_content_size(title, ui_font_row(), GRect(0, 0, b.size.w, 22),
+                                                          GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);
+  const int16_t y = (int16_t)((b.size.h - 22) / 2 - 2);
+  graphics_context_set_text_color(ctx, hi ? GColorBlack : UI_FG);
+  graphics_draw_text(ctx, title, ui_font_row(), GRect(x, y, tsz.w + 2, 22), GTextOverflowModeTrailingEllipsis,
+                     GTextAlignmentLeft, NULL);
+  const int16_t vx = (int16_t)(x + tsz.w + UI_PAD);
+  graphics_context_set_text_color(ctx, hi ? GColorBlack : UI_ACCENT);
+  graphics_draw_text(ctx, value, ui_font_row(), GRect(vx, y, (int16_t)(b.size.w - UI_PAD - vx), 22),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
 }
 
 void ui_draw_section_header(GContext *ctx, const Layer *cell, const char *text) {
@@ -402,6 +461,70 @@ void ui_status_refresh_all(void) {
       layer_mark_dirty(s_status[i]);
     }
   }
+}
+
+// Toast ---------------------------------------------------------------------------------------
+
+typedef struct {
+  char text[96];
+  bool error;
+  AppTimer *timer;
+} ToastData;
+
+static void prv_toast_update(Layer *layer, GContext *ctx) {
+  const ToastData *d = layer_get_data(layer);
+  const GRect b = layer_get_bounds(layer);
+  const int16_t w = (int16_t)(b.size.w - 4 * UI_PAD);
+  const int16_t text_h = ui_text_height(d->text, ui_font_row(), w, 66);
+  const int16_t h = (int16_t)(text_h + 12);
+  const GRect pill = GRect(UI_PAD, (int16_t)(b.size.h - h - UI_PAD), (int16_t)(b.size.w - 2 * UI_PAD), h);
+  graphics_context_set_fill_color(ctx, d->error ? UI_HOT : UI_FG);
+  graphics_fill_rect(ctx, pill, 10, GCornersAll);
+  graphics_context_set_text_color(ctx, GColorBlack);
+  graphics_draw_text(ctx, d->text, ui_font_row(), GRect(2 * UI_PAD, (int16_t)(pill.origin.y + 3), w, text_h + 4),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+}
+
+Layer *ui_toast_create(GRect frame) {
+  Layer *layer = layer_create_with_data(frame, sizeof(ToastData));
+  ToastData *d = layer_get_data(layer);
+  *d = (ToastData){0};
+  layer_set_update_proc(layer, prv_toast_update);
+  layer_set_hidden(layer, true);
+  return layer;
+}
+
+static void prv_toast_expired(void *context) {
+  Layer *layer = context;
+  ToastData *d = layer_get_data(layer);
+  d->timer = NULL;
+  layer_set_hidden(layer, true);
+}
+
+void ui_toast_hide(Layer *toast) {
+  ToastData *d = layer_get_data(toast);
+  if (d->timer) {
+    app_timer_cancel(d->timer);
+    d->timer = NULL;
+  }
+  layer_set_hidden(toast, true);
+}
+
+void ui_toast_show(Layer *toast, const char *text, bool error, uint32_t ms) {
+  ui_toast_hide(toast);
+  ToastData *d = layer_get_data(toast);
+  ui_copy(d->text, sizeof(d->text), text);
+  d->error = error;
+  if (ms > 0) {
+    d->timer = app_timer_register(ms, prv_toast_expired, toast);
+  }
+  layer_set_hidden(toast, false);
+  layer_mark_dirty(toast);
+}
+
+void ui_toast_destroy(Layer *toast) {
+  ui_toast_hide(toast);
+  layer_destroy(toast);
 }
 
 // Lifecycle -----------------------------------------------------------------------------------
