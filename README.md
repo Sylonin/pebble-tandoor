@@ -32,7 +32,7 @@ A Pebble Time 2 app for [Tandoor](https://tandoor.dev), the self-hosted recipe m
 ## Getting started
 
 1. In Tandoor, open your user menu, then **Settings → API tokens**, and create a token with the scope `read write`. Read is enough to browse, cook and see the shopping list; write lets the app log cooks and change the shopping list.
-2. Install `pebble-tandoor.pbw` (build it as shown under Development): open the file on your phone with the Pebble app, or run `pebble install --phone <phone IP>` with the Pebble app's developer connection turned on. Allow Internet access; allow local network access too if your server is on your home network.
+2. Install [Tandoor from the Pebble app store](https://apps.repebble.com/14758dadd8a747768273b82f). To install your own build instead, build `pebble-tandoor.pbw` as shown under Development, then open the file on your phone with the Pebble app, or run `pebble install --phone <phone IP>` with the Pebble app's developer connection turned on. Allow Internet access; allow local network access too if your server is on your home network.
 3. Open Tandoor's settings in the Pebble app. Enter the server address (for example `https://recipes.example.com`) and the token, and press **Save**. The page checks them and shows how many recipes it found.
 4. Open Tandoor on the watch.
 
