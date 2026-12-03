@@ -1156,5 +1156,65 @@
         }
       ]
     }
-  ]
+  ],
+  "shopping": {
+    "default_delay": 4,
+    "categories": [
+      { "id": 1, "name": "Produce" },
+      { "id": 2, "name": "Bakery" },
+      { "id": 3, "name": "Dairy & eggs" },
+      { "id": 4, "name": "Meat & fish" },
+      { "id": 5, "name": "Pantry" },
+      { "id": 6, "name": "Drinks" },
+      { "id": 7, "name": "Household" }
+    ],
+    "food_categories": {
+      "chicken thigh": 4, "yogurt": 3, "garlic": 1, "ginger": 1, "onion": 1, "crushed tomatoes": 5,
+      "heavy cream": 3, "basmati rice": 5, "naan": 2, "tomato": 1, "cucumber": 1, "red onion": 1, "feta": 3,
+      "kalamata olives": 5, "shrimp": 4, "lemon": 1, "milk": 3, "coffee beans": 5, "dish soap": 7,
+      "sparkling water": 6, "butter": 3, "egg": 3
+    },
+    "supermarkets": [
+      { "id": 1, "name": "Lidl", "categories": [1, 2, 4, 3, 5, 6, 7] },
+      { "id": 2, "name": "Farmers market", "categories": [1, 3] }
+    ],
+    "lists": [
+      { "id": 1, "name": "Weekly", "color": "#e0a030" },
+      { "id": 2, "name": "Party", "color": "#3080e0" }
+    ],
+    "recipes": [
+      { "id": 1, "recipe": 1, "servings": 4, "meal_plan": 1 },
+      { "id": 2, "recipe": 3, "servings": 2 },
+      { "id": 3, "recipe": 4, "servings": 2 }
+    ],
+    "entries": [
+      { "food": "chicken thigh|chicken thighs", "unit": "pound|pounds", "amount": 1.5, "recipe": 1 },
+      { "food": "yogurt", "unit": "cup|cups", "amount": 1, "recipe": 1 },
+      { "food": "garlic", "unit": "clove|cloves", "amount": 4, "recipe": 1 },
+      { "food": "ginger", "unit": "tablespoon|tablespoons", "amount": 1, "recipe": 1 },
+      { "food": "onion|onions", "amount": 1, "recipe": 1 },
+      { "food": "crushed tomatoes", "unit": "can|cans", "amount": 1, "recipe": 1 },
+      { "food": "heavy cream", "unit": "cup|cups", "amount": 0.75, "recipe": 1 },
+      { "food": "basmati rice", "unit": "cup|cups", "amount": 1.5, "recipe": 1 },
+      { "food": "naan", "amount": 4, "recipe": 1 },
+      { "food": "tomato|tomatoes", "amount": 4, "recipe": 2 },
+      { "food": "cucumber|cucumbers", "amount": 0.5, "recipe": 2 },
+      { "food": "red onion|red onions", "amount": 0.5, "recipe": 2 },
+      { "food": "feta", "unit": "g", "amount": 200, "recipe": 2 },
+      { "food": "kalamata olives", "unit": "cup|cups", "amount": 0.5, "recipe": 2 },
+      { "food": "garlic", "unit": "clove|cloves", "amount": 4, "recipe": 3 },
+      { "food": "shrimp", "unit": "g", "amount": 400, "recipe": 3 },
+      { "food": "lemon|lemons", "amount": 0.5, "recipe": 3 },
+      { "food": "onion|onions", "unit": "g", "amount": 500 },
+      { "food": "milk", "unit": "l", "amount": 2, "lists": [1] },
+      { "food": "coffee beans", "unit": "g", "amount": 500, "lists": [1] },
+      { "food": "paper towels", "amount": 1 },
+      { "food": "dish soap", "amount": 1, "lists": [2] },
+      { "food": "candle|candles", "amount": 12, "lists": [2], "delay_hours": 30 },
+      { "food": "sparkling water", "unit": "bottle|bottles", "amount": 6, "lists": [2], "delay_hours": 30 },
+      { "food": "butter", "unit": "g", "amount": 250, "checked_hours_ago": 1 },
+      { "food": "egg|eggs", "amount": 6, "checked_hours_ago": 2 },
+      { "food": "bread flour", "unit": "kg", "amount": 1, "checked_hours_ago": 200 }
+    ]
+  }
 }

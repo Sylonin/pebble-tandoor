@@ -4,12 +4,18 @@
     python3 tools/mock-tandoor/server.py [--host 127.0.0.1] [--port 8765] [--delay MS]
 
 It answers the endpoints the app uses, with the JSON shapes of Tandoor 2 (copied from a live
-server and its OpenAPI schema), and only to `Authorization: Bearer mock-token`. The recipes,
-books, keywords and the meal plan come from fixtures.json next to this file. The meal plan is
-computed at request time, so it always covers today through the next week.
+server and its OpenAPI schema), and only to `Authorization: Bearer mock-token`, or to
+`mock-read-token` for reading only. The recipes, books, keywords, the meal plan and the shopping
+list come from fixtures.json next to this file. The meal plan is computed at request time, so it
+always covers today through the next week. The shopping list changes as the app changes it, until
+the server stops.
 
 Endpoints: GET /api/recipe/, /api/recipe/<id>/, /api/recipe-book/, /api/recipe-book/<id>/,
-/api/keyword/, /api/keyword/<id>/, /api/meal-plan/ and POST /api/cook-log/.
+/api/keyword/, /api/keyword/<id>/, /api/meal-plan/, POST /api/cook-log/, and for shopping
+GET /api/shopping-list-entry/, PATCH and DELETE /api/shopping-list-entry/<id>/,
+POST /api/shopping-list-entry/bulk/, PATCH and DELETE /api/shopping-list-recipe/<id>/,
+GET /api/supermarket/, /api/supermarket-category/, /api/shopping-list/, /api/user-preference/ and
+PUT /api/food/batch_update/.
 """
 
 import argparse
@@ -19,12 +25,14 @@ import math
 import random
 import re
 import sys
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
 
 TOKEN = 'mock-token'
+READ_TOKEN = 'mock-read-token'
 FIXTURES = Path(__file__).with_name('fixtures.json')
 CREATED = '2026-11-01T10:00:00.000000Z'
 
@@ -49,6 +57,18 @@ class HttpError(Exception):
 
 def not_found():
     return HttpError(404, {'detail': 'Not found.'})
+
+
+# Answered with 204 and no body.
+NO_CONTENT = object()
+
+
+def now_utc():
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def iso(moment):
+    return moment.isoformat().replace('+00:00', 'Z') if moment else None
 
 
 # Markdown ----------------------------------------------------------------------------------------
@@ -108,6 +128,7 @@ class Store:
                         self.food(ingredient['food'])
                     if 'unit' in ingredient:
                         self.unit(ingredient['unit'])
+        self.shopping = Shopping(self, raw.get('shopping', {}))
 
     # Foods and units get ids in the order they first appear.
     def food(self, spec):
@@ -352,6 +373,125 @@ class Store:
             entries.append((day, entry))
         return entries
 
+    def plan_entry(self, number):
+        for _, entry in self.plan_json(datetime.date.today()):
+            if entry['id'] == number:
+                return entry
+        return None
+
+
+class Shopping:
+    """The shopping list: entries, the recipes they came from, stores, categories and lists."""
+
+    def __init__(self, store, raw):
+        self.store = store
+        self.default_delay = raw.get('default_delay', 4)
+        self.categories = {c['id']: dict(c, description=None, open_data_slug=None) for c in raw.get('categories', [])}
+        self.supermarkets = {s['id']: s for s in raw.get('supermarkets', [])}
+        self.lists = {s['id']: dict(s, description='') for s in raw.get('lists', [])}
+        self.recipes = {r['id']: dict(r) for r in raw.get('recipes', [])}
+        names = raw.get('food_categories', {})
+        moment = now_utc()
+        self.entries = {}
+        for number, spec in enumerate(raw.get('entries', []), start=1):
+            food = store.food(spec['food'])
+            if food['name'] in names:
+                food['supermarket_category'] = self.categories[names[food['name']]]
+            checked = 'checked_hours_ago' in spec
+            self.entries[number] = {
+                'id': number,
+                'food': food,
+                'unit': store.unit(spec['unit']) if 'unit' in spec else None,
+                'amount': float(spec.get('amount', 0)),
+                'recipe': spec.get('recipe'),
+                'lists': list(spec.get('lists', [])),
+                'checked': checked,
+                'completed_at': moment - datetime.timedelta(hours=spec['checked_hours_ago']) if checked else None,
+                'delay_until': moment + datetime.timedelta(hours=spec['delay_hours']) if 'delay_hours' in spec else None,
+                'created_at': moment - datetime.timedelta(days=1),
+                'updated_at': moment - datetime.timedelta(days=1),
+            }
+
+    def food_by_id(self, food_id):
+        for food in self.store.foods.values():
+            if food['id'] == food_id:
+                return food
+        return None
+
+    def list_json(self, list_id):
+        return dict(self.lists[list_id])
+
+    def recipe_json(self, slr_id):
+        slr = self.recipes.get(slr_id)
+        if not slr:
+            return None
+        recipe = self.store.recipes.get(slr['recipe'])
+        plan = self.store.plan_entry(slr['meal_plan']) if slr.get('meal_plan') else None
+        return {
+            'id': slr['id'],
+            'name': '',
+            'recipe': slr['recipe'],
+            'recipe_data': self.store.overview(recipe) if recipe else None,
+            'meal_plan_data': plan,
+            'mealplan': plan['id'] if plan else None,
+            'servings': float(slr['servings']),
+            'created_by': USER,
+        }
+
+    def entry_json(self, entry):
+        food = entry['food']
+        return {
+            'id': entry['id'],
+            'list_recipe': entry['recipe'],
+            'shopping_lists': [self.list_json(i) for i in entry['lists'] if i in self.lists],
+            'food': {
+                'id': food['id'],
+                'name': food['name'],
+                'plural_name': food['plural_name'],
+                'supermarket_category': food['supermarket_category'],
+                'shopping_lists': [],
+            },
+            'unit': entry['unit'],
+            'amount': entry['amount'],
+            'order': 0,
+            'checked': entry['checked'],
+            'ingredient': None,
+            'list_recipe_data': self.recipe_json(entry['recipe']) if entry['recipe'] else None,
+            'created_by': USER,
+            'created_at': iso(entry['created_at']),
+            'updated_at': iso(entry['updated_at']),
+            'completed_at': iso(entry['completed_at']),
+            'delay_until': iso(entry['delay_until']),
+        }
+
+    def visible(self):
+        """Like Tandoor: unchecked entries, and those checked in the last seven days."""
+        week_ago = now_utc() - datetime.timedelta(days=7)
+        return [e for _, e in sorted(self.entries.items())
+                if not e['checked'] or (e['completed_at'] and e['completed_at'] >= week_ago)]
+
+    def touch(self, entry):
+        entry['updated_at'] = now_utc()
+
+    def set_checked(self, entry, checked):
+        entry['checked'] = checked
+        entry['completed_at'] = now_utc() if checked else None
+        self.touch(entry)
+
+    def supermarket_json(self, supermarket):
+        return {
+            'id': supermarket['id'],
+            'name': supermarket['name'],
+            'description': None,
+            'shopping_lists': [],
+            'category_to_supermarket': [
+                {'id': supermarket['id'] * 100 + order, 'category': self.categories[c], 'supermarket': supermarket['id'],
+                 'order': order}
+                for order, c in enumerate(supermarket['categories'])
+            ],
+            'open_data_slug': None,
+        }
+
 
 # Requests ----------------------------------------------------------------------------------------
 
@@ -532,6 +672,151 @@ def create_cook_log(handler, store, query):
     }
 
 
+def parse_moment(value):
+    if value is None:
+        return None
+    try:
+        return datetime.datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+    except ValueError:
+        raise HttpError(400, {'delay_until': ['Datetime has wrong format.']})
+
+
+def shopping_entry(store, entry_id):
+    entry = store.shopping.entries.get(int(entry_id))
+    if not entry:
+        raise not_found()
+    return entry
+
+
+def list_shopping_entries(handler, store, query):
+    shopping = store.shopping
+    items = [shopping.entry_json(e) for e in shopping.visible()]
+    return 200, paginate(handler, items, query, 50, 200, True)
+
+
+def update_shopping_entry(handler, store, query, entry_id):
+    shopping = store.shopping
+    entry = shopping_entry(store, entry_id)
+    body = read_json(handler)
+    if 'checked' in body:
+        shopping.set_checked(entry, bool(body['checked']))
+    if 'delay_until' in body:
+        entry['delay_until'] = parse_moment(body['delay_until'])
+    if 'amount' in body:
+        entry['amount'] = float(body['amount'])
+    shopping.touch(entry)
+    print('SHOPPING update %d (%s) %s' % (entry['id'], entry['food']['name'], json.dumps(body)), flush=True)
+    return 200, shopping.entry_json(entry)
+
+
+def delete_shopping_entry(handler, store, query, entry_id):
+    entry = shopping_entry(store, entry_id)
+    del store.shopping.entries[entry['id']]
+    print('SHOPPING delete %d (%s)' % (entry['id'], entry['food']['name']), flush=True)
+    return 204, NO_CONTENT
+
+
+def bulk_shopping_entries(handler, store, query):
+    shopping = store.shopping
+    body = read_json(handler)
+    ids = body.get('ids')
+    if not isinstance(ids, list):
+        raise HttpError(400, {'ids': ['This field is required.']})
+    entries = [shopping.entries[i] for i in ids if isinstance(i, int) and i in shopping.entries]
+    for entry in entries:
+        if body.get('checked') is not None:
+            shopping.set_checked(entry, bool(body['checked']))
+        if body.get('shopping_lists_remove_all'):
+            entry['lists'] = []
+        if 'shopping_lists_set' in body:
+            entry['lists'] = [i for i in body['shopping_lists_set'] if i in shopping.lists]
+        for i in body.get('shopping_lists_add', []):
+            if i in shopping.lists and i not in entry['lists']:
+                entry['lists'].append(i)
+        for i in body.get('shopping_lists_remove', []):
+            if i in entry['lists']:
+                entry['lists'].remove(i)
+        shopping.touch(entry)
+    print('SHOPPING bulk %s' % json.dumps(body), flush=True)
+    return 200, dict(body, timestamp=iso(now_utc()))
+
+
+def update_shopping_recipe(handler, store, query, slr_id):
+    shopping = store.shopping
+    slr = shopping.recipes.get(int(slr_id))
+    if not slr:
+        raise not_found()
+    body = read_json(handler)
+    if 'servings' in body:
+        servings = float(body['servings'])
+        if servings <= 0:
+            raise HttpError(400, {'servings': ['Ensure this value is greater than 0.']})
+        # Tandoor works the amounts out again from the recipe; scaling comes to the same.
+        factor = servings / float(slr['servings'])
+        for entry in shopping.entries.values():
+            if entry['recipe'] == slr['id']:
+                entry['amount'] = round(entry['amount'] * factor, 4)
+                shopping.touch(entry)
+        slr['servings'] = servings
+    print('SHOPPING recipe %d %s' % (slr['id'], json.dumps(body)), flush=True)
+    return 200, shopping.recipe_json(slr['id'])
+
+
+def delete_shopping_recipe(handler, store, query, slr_id):
+    shopping = store.shopping
+    slr = shopping.recipes.pop(int(slr_id), None)
+    if not slr:
+        raise not_found()
+    for entry_id in [i for i, e in shopping.entries.items() if e['recipe'] == slr['id']]:
+        del shopping.entries[entry_id]
+    print('SHOPPING remove recipe %d' % slr['id'], flush=True)
+    return 204, NO_CONTENT
+
+
+def list_supermarkets(handler, store, query):
+    shopping = store.shopping
+    items = [shopping.supermarket_json(s) for _, s in sorted(shopping.supermarkets.items())]
+    return 200, paginate(handler, items, query, 50, 200, True)
+
+
+def list_supermarket_categories(handler, store, query):
+    items = sorted(store.shopping.categories.values(), key=lambda c: c['name'].lower())
+    return 200, paginate(handler, items, query, 50, 200, True)
+
+
+def list_shopping_lists(handler, store, query):
+    shopping = store.shopping
+    items = [shopping.list_json(i) for i in sorted(shopping.lists)]
+    return 200, paginate(handler, items, query, 50, 200, True)
+
+
+def list_user_preferences(handler, store, query):
+    # Tandoor turns pagination off here and answers a list with the token's user.
+    return 200, [{
+        'user': USER,
+        'default_delay': float(store.shopping.default_delay),
+        'shopping_recent_days': 7,
+        'shopping_auto_sync': 5,
+        'shopping_add_onhand': False,
+        'filter_to_supermarket': False,
+        'use_fractions': False,
+        'ingredient_decimals': 2,
+    }]
+
+
+def batch_update_foods(handler, store, query):
+    shopping = store.shopping
+    body = read_json(handler)
+    foods = [shopping.food_by_id(i) for i in body.get('foods', [])]
+    for food in [f for f in foods if f]:
+        if body.get('category') in shopping.categories:
+            food['supermarket_category'] = shopping.categories[body['category']]
+        if body.get('ignore_shopping') is not None:
+            food['ignore_shopping'] = bool(body['ignore_shopping'])
+    print('FOODS batch update %s' % json.dumps(body), flush=True)
+    return 200, {}
+
+
 ROUTES = [
     ('GET', re.compile(r'^/api/recipe/$'), list_recipes),
     ('GET', re.compile(r'^/api/recipe/(\d+)/$'), get_recipe),
@@ -541,6 +826,17 @@ ROUTES = [
     ('GET', re.compile(r'^/api/keyword/(\d+)/$'), get_keyword),
     ('GET', re.compile(r'^/api/meal-plan/$'), list_meal_plan),
     ('POST', re.compile(r'^/api/cook-log/$'), create_cook_log),
+    ('GET', re.compile(r'^/api/shopping-list-entry/$'), list_shopping_entries),
+    ('PATCH', re.compile(r'^/api/shopping-list-entry/(\d+)/$'), update_shopping_entry),
+    ('DELETE', re.compile(r'^/api/shopping-list-entry/(\d+)/$'), delete_shopping_entry),
+    ('POST', re.compile(r'^/api/shopping-list-entry/bulk/$'), bulk_shopping_entries),
+    ('PATCH', re.compile(r'^/api/shopping-list-recipe/(\d+)/$'), update_shopping_recipe),
+    ('DELETE', re.compile(r'^/api/shopping-list-recipe/(\d+)/$'), delete_shopping_recipe),
+    ('GET', re.compile(r'^/api/supermarket/$'), list_supermarkets),
+    ('GET', re.compile(r'^/api/supermarket-category/$'), list_supermarket_categories),
+    ('GET', re.compile(r'^/api/shopping-list/$'), list_shopping_lists),
+    ('GET', re.compile(r'^/api/user-preference/$'), list_user_preferences),
+    ('PUT', re.compile(r'^/api/food/batch_update/$'), batch_update_foods),
 ]
 
 
@@ -549,13 +845,16 @@ class Handler(BaseHTTPRequestHandler):
     server_version = 'MockTandoor/1.0'
 
     def send(self, status, body, content_type='application/json', headers=None):
-        if body is None:
+        if body is NO_CONTENT:
+            payload = b''
+        elif body is None:
             payload = b'<h1>Server Error (500)</h1>'
             content_type = 'text/html; charset=utf-8'
         else:
             payload = json.dumps(body, ensure_ascii=False).encode('utf-8')
         self.send_response(status)
-        self.send_header('Content-Type', content_type)
+        if payload:
+            self.send_header('Content-Type', content_type)
         self.send_header('Content-Length', str(len(payload)))
         for name, value in (headers or {}).items():
             self.send_header(name, value)
@@ -568,9 +867,13 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get('Content-Length') or 0)
             self.body = self.rfile.read(length) if length else b''
             url = urlparse(self.path)
-            if self.headers.get('Authorization') != 'Bearer ' + TOKEN:
+            token = self.headers.get('Authorization')
+            if token not in ('Bearer ' + TOKEN, 'Bearer ' + READ_TOKEN):
                 self.send(401, {'detail': 'Authentication credentials were not provided.'},
                           headers={'WWW-Authenticate': 'Bearer realm="api"'})
+                return
+            if token == 'Bearer ' + READ_TOKEN and method != 'GET':
+                self.send(403, {'detail': 'You do not have permission to perform this action.'})
                 return
             if self.server.delay:
                 time.sleep(self.server.delay)
@@ -578,7 +881,9 @@ class Handler(BaseHTTPRequestHandler):
             for verb, pattern, view in ROUTES:
                 match = pattern.match(url.path)
                 if match and verb == method:
-                    status, body = view(self, self.server.store, query, *match.groups())
+                    # The shopping list changes; one request at a time touches the store.
+                    with self.server.lock:
+                        status, body = view(self, self.server.store, query, *match.groups())
                     self.send(status, body)
                     return
             raise not_found()
@@ -593,6 +898,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self.handle_request('POST')
+
+    def do_PUT(self):
+        self.handle_request('PUT')
+
+    def do_PATCH(self):
+        self.handle_request('PATCH')
+
+    def do_DELETE(self):
+        self.handle_request('DELETE')
 
     def log_message(self, fmt, *args):
         # The request line only: the Authorization header is never printed.
@@ -609,6 +923,7 @@ def main():
     store = Store(json.loads(FIXTURES.read_text(encoding='utf-8')))
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     server.store = store
+    server.lock = threading.Lock()
     server.delay = args.delay / 1000
     print('Mock Tandoor on http://%s:%d  token: %s  delay: %d ms' % (args.host, args.port, TOKEN, args.delay), flush=True)
     try:
