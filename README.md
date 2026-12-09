@@ -93,6 +93,18 @@ See `docs/design.md` for how the parts fit together, and `AGENTS.md` for the pro
 
 The screenshots come from the emulator and the mock server, whose recipes are made up.
 
+### Appstore listing
+
+`appstore/` holds the store icons, screenshots and banners:
+
+- `icon-small.png` (80×80) and `icon-large.png` (144×144), rendered from `icon.svg` by `icons`;
+- `screenshots/<platform>_<n>-<screen>.png`: five screens per platform at the watch's display size, taken with `pebble screenshot` (without `--scale`) in the emulator against the mock server;
+- `banners/<platform>.png` (720×320): one banner per platform, each showing that platform's cooking step screenshot, rendered by `node appstore/banners.cjs [platform ...]` with `rsvg-convert`.
+
+The store shows each watch the banner and screenshots of its own platform. `pebble publish` can't upload banners; upload them in the [Developer Dashboard](https://developer.repebble.com/dashboard). For a release, raise the version, then run `pebble publish --non-interactive --no-gif-all-platforms --release-notes "…"`. Add `--screenshots appstore/screenshots/*.png --replace-screenshots` when the screenshots changed. The release is live at once; the appstore has no review queue.
+
+The screenshots and banners are stored with [Git LFS](https://git-lfs.com). Install it before cloning to get them; the app builds without them.
+
 ## Licence
 
 Tandoor for Pebble is free software: you can redistribute it and modify it under the terms of the GNU General Public License, version 3 or any later version (see `LICENSE`).

@@ -15,7 +15,8 @@ It targets emery (Pebble Time 2: 200×228, speaker) and gabbro (Pebble Round 2: 
 | `src/config.html` | bundled settings page | One file with inline script. Talks to PKJS through `Pebble.sendMessage('pkjs', …)`. |
 | `test/` | Node | Tests of `tandoor.js` and `shopping.js`. |
 | `tools/mock-tandoor/` | Python | A fake Tandoor server with fixture recipes and a shopping list, for the emulator. |
-| `docs/screenshots/` | | README screenshots (`pebble screenshot --scale 2`) taken in the emulator against the mock server, never a real account. Retake the affected ones after a visible UI change; `oxipng -o max --strip safe` them. |
+| `docs/screenshots/` | | README screenshots (`pebble screenshot --scale 2`) taken in the emulator against the mock server, never a real account; `round-*.png` are gabbro's. Retake the affected ones after a visible UI change; `oxipng -o max --strip safe` them. |
+| `appstore/` | Node | Appstore listing: the store icons, `screenshots/<platform>_<n>-<screen>.png` (five per platform at display size, `pebble screenshot` without `--scale`) and `banners/<platform>.png` (720×320), which `banners.cjs` renders around each platform's `<platform>_3-step.png`. |
 | `resources/icons/` | | SVG sources of the icons. `icons` (devenv script, runs `tools/icons.sh`) renders them to `resources/images/` and `appstore/`. |
 | `devenv.nix`, `devenv.yaml`, `.envrc` | | Dev shell: Node.js, pebble-tool, the emulator's libraries, linters, git hooks, the icon renderer. |
 | `.clang-tidy`, `biome.json` | | Linter settings for the C and the JS, HTML and CSS. |
@@ -59,7 +60,8 @@ Setup problems seen on this machine:
 - Timers: a step whose text says "5 seconds" gets a 5-second timer, which is the quickest way to see the alert. To test the Wakeup, start a timer, press Back until the app closes, and wait.
 - Watch the heap line `pebble logs` prints when the app closes: `Still allocated <0B>` means every window and layer was freed.
 - The emulator plays neither the speaker nor the vibration motor, has no microphone and no touchscreen. Sound needs a Pebble Time 2; vibration, voice search and touch navigation need either watch. Report them as unverified.
-- Layout changes: take screenshots on emery and gabbro. A change meant for one shape must leave the other's screenshots identical.
+- Layout changes: take screenshots on emery and gabbro. A change meant for one shape must leave the other's screenshots identical. Retake the affected README and store screenshots; after a new `<platform>_3-step.png`, run `node appstore/banners.cjs`.
+- Screenshots and banners are in Git LFS (`.gitattributes`). The watch app's images in `resources/images/` stay in plain git, so the app builds without Git LFS.
 
 ## Rules that are easy to break
 
@@ -88,6 +90,11 @@ Setup problems seen on this machine:
 - A `SHOP_ACT` names a row or recipe by the list number (`Id`) and index of the `SHOP` it came from. PKJS keeps the last two lists; an older number gets error 7 and the watch reloads.
 - Only ticks are answered before Tandoor answers: PKJS queues them in `shoppingQueue`. Every other change waits for Tandoor, then changes the phone's copy the same way.
 - Action menus show strings from the shopping list. Call `shop_hold` before opening one and `shop_release` when it closes, so a list that arrives meanwhile waits.
+
+### Appstore
+
+- The store shows each watch the banner and screenshots of its own platform: the listing API takes `hardware=<platform>`, and without it serves basalt's. Every target platform needs its own screenshots and banner.
+- `pebble publish` makes a release live at once, with no review; run it only when the user asks. It can't upload banners; upload them in the Developer Dashboard, one per platform.
 
 ## Conventions
 
