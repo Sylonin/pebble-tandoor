@@ -95,8 +95,9 @@ The screenshots come from the emulator and the mock server, whose recipes are ma
 
 ### Appstore listing
 
-`appstore/` holds the store icons, screenshots and banners:
+`appstore/` holds the store description, icons, screenshots and banners:
 
+- `description.txt`: the listing text, which you change in the [Developer Dashboard](https://developer.repebble.com/dashboard);
 - `icon-small.png` (80×80) and `icon-large.png` (144×144), rendered from `icon.svg` by `icons`;
 - `screenshots/<platform>_<n>-<screen>.png`: five screens per platform at the watch's display size, taken with `pebble screenshot` (without `--scale`) in the emulator against the mock server;
 - `banners/<platform>.png` (720×320): one banner per platform, each showing that platform's cooking step screenshot, rendered by `node appstore/banners.cjs [platform ...]` with `rsvg-convert`.

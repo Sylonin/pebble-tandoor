@@ -1,0 +1,11 @@
+Tandoor (tandoor.dev) is a self-hosted recipe manager. This app connects your watch to your own Tandoor 2 server through your phone.
+
+- Browse your meal plan for the week, search by voice, or go through recent recipes, books, keywords or all recipes.
+- Read a recipe with an ingredient checklist. Change the servings and every amount follows.
+- Cook one step at a time in large type. Timers come from the recipe and ring with vibration, also when the app is closed. On Pebble Time 2 they chime too.
+- Log the cook in Tandoor when you are done.
+- Shopping list: grouped by aisle in your store's order. Tick items off, even with no signal in the shop; the ticks sync later. Shop later, move items to another category or list, delete them, or change the servings of a recipe on the list.
+
+You need a Tandoor server that your phone can reach and an API token with the read write scope. Enter both in the app's settings.
+
+Made for Pebble Time 2 and Pebble Round 2. Not made by the Tandoor project. Free software under the GPL, version 3 or later.

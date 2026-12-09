@@ -16,7 +16,7 @@ It targets emery (Pebble Time 2: 200×228, speaker) and gabbro (Pebble Round 2: 
 | `test/` | Node | Tests of `tandoor.js` and `shopping.js`. |
 | `tools/mock-tandoor/` | Python | A fake Tandoor server with fixture recipes and a shopping list, for the emulator. |
 | `docs/screenshots/` | | README screenshots (`pebble screenshot --scale 2`) taken in the emulator against the mock server, never a real account; `round-*.png` are gabbro's. Retake the affected ones after a visible UI change; `oxipng -o max --strip safe` them. |
-| `appstore/` | Node | Appstore listing: the store icons, `screenshots/<platform>_<n>-<screen>.png` (five per platform at display size, `pebble screenshot` without `--scale`) and `banners/<platform>.png` (720×320), which `banners.cjs` renders around each platform's `<platform>_3-step.png`. |
+| `appstore/` | Node | Appstore listing: `description.txt` (keep it equal to the store's text), the store icons, `screenshots/<platform>_<n>-<screen>.png` (five per platform at display size, `pebble screenshot` without `--scale`) and `banners/<platform>.png` (720×320), which `banners.cjs` renders around each platform's `<platform>_3-step.png`. |
 | `resources/icons/` | | SVG sources of the icons. `icons` (devenv script, runs `tools/icons.sh`) renders them to `resources/images/` and `appstore/`. |
 | `devenv.nix`, `devenv.yaml`, `.envrc` | | Dev shell: Node.js, pebble-tool, the emulator's libraries, linters, git hooks, the icon renderer. |
 | `.clang-tidy`, `biome.json` | | Linter settings for the C and the JS, HTML and CSS. |
