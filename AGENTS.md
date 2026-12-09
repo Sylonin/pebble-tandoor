@@ -1,8 +1,8 @@
 # Tandoor for Pebble
 
-A Pebble Time 2 app for [Tandoor](https://tandoor.dev), the self-hosted recipe manager. It browses recipes (meal plan, voice search, recent, books, keywords, all), shows a recipe with a servings stepper and an ingredient checklist, and cooks it step by step with timers that ring on the watch even after the app closes. `README.md` describes what users see. `docs/design.md` describes the screens, the look, the timers, the message protocol and storage. When a change alters something `docs/design.md` describes, update it in the same commit.
+A Pebble Time 2 and Pebble Round 2 app for [Tandoor](https://tandoor.dev), the self-hosted recipe manager. It browses recipes (meal plan, voice search, recent, books, keywords, all), shows a recipe with a servings stepper and an ingredient checklist, and cooks it step by step with timers that ring on the watch even after the app closes. `README.md` describes what users see. `docs/design.md` describes the screens, the look, the timers, the message protocol and storage. When a change alters something `docs/design.md` describes, update it in the same commit.
 
-It targets emery (Pebble Time 2) only: it uses the speaker, the 200×228 layout and touch navigation, and the C code has no `PBL_IF_*` branches for other displays.
+It targets emery (Pebble Time 2: 200×228, speaker) and gabbro (Pebble Round 2: 260×260 round, no speaker). Both have touch and a microphone. Round layouts sit behind `if (UI_ROUND)` (`ui.h`, from `PBL_ROUND`), so both layouts compile on every build; a change to a round branch must leave the emery screens as they were. Speaker calls sit inside `#if defined(PBL_SPEAKER)`. "Round screens" in `docs/design.md` lists what differs.
 
 ## Layout
 
@@ -29,7 +29,7 @@ The shell has no host C compiler and unsets `CC` and `AR`, because waf would use
 `git commit` runs these hooks through prek: ripsecrets, treefmt (nixfmt), Biome on staged JS, JSON and HTML files, and clang-tidy when a file in `src/c` changes. Run them on every file with `prek run --all-files`.
 
 ```sh
-pebble build                                  # emery; the build prints the free heap
+pebble build                                  # emery and gabbro; prints the free heap of each
 npm test                                      # node --test test/*.test.cjs
 lint                                          # clang-tidy on src/c, then Biome
 icons                                         # re-render the PNG icons from resources/icons/*.svg
@@ -39,6 +39,7 @@ pebble screenshot --emulator emery --vnc --no-open --scale 2 /tmp/shot.png
 pebble emu-button --emulator emery --vnc click select   # back, up, select, down
 pebble emu-app-config --emulator emery --vnc --uuid 261a265f-72a5-40a7-911d-1809026156c0
 pebble kill && pebble wipe                    # stop a stuck emulator and clear its storage
+pebble doctor                                 # finds display sizes and features fixed at build time
 ```
 
 Setup problems seen on this machine:
@@ -46,8 +47,10 @@ Setup problems seen on this machine:
 - The first install after the emulator starts often fails with `Connection refused`. Retry every 10 seconds until it prints `App install succeeded`.
 - `pebble logs --emulator emery` prints nothing through a pipe. Run it under a pty: `script -q -f -c "pebble logs --emulator emery" /tmp/logs.txt`.
 - After changing `messageKeys`, run `pebble clean` before building. waf doesn't regenerate `message_keys.auto.h`.
-- `emu-app-config` opens the page in a browser. Without one, open `http://localhost:<port>/config/<uuid>/`, where the port is the emery `pypkjs` port in `/tmp/pb-emulator.json`. After reinstalling the app, reload the page: its PKJS connection goes stale.
+- `emu-app-config` opens the page in a browser. Without one, open `http://localhost:<port>/config/<uuid>/`, where the port is the platform's `pypkjs` port in `/tmp/pb-emulator.json` (`jq '.gabbro["4.44"].pypkjs.port'`). After reinstalling the app, reload the page: its PKJS connection goes stale.
 - Opening Search in the emulator shows the firmware's dictation screen; the emulator has no microphone, so voice search ends in an error there.
+- For gabbro, swap `--emulator emery` for `--emulator gabbro`. Starting an emulator with `--vnc` kills the other `--vnc` emulators. To run gabbro next to another emulator, leave out `--vnc` and give it no window: `export SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy`, then pass `--emulator gabbro` to every command.
+- `pebble doctor` warns that `alert.c` decides `PBL_SPEAKER` at build time. That matters for flexible binaries, which run on several watches; this project builds one binary per platform with waf, so the warning doesn't apply. Its other findings do: take display sizes from the window's bounds, never from `PBL_DISPLAY_*`.
 
 ## Verifying a change
 
@@ -55,7 +58,8 @@ Setup problems seen on this machine:
 - Watch app: start `tools/mock-tandoor/server.py`, point the settings page at `http://127.0.0.1:8765` with token `mock-token`, then build, install, take screenshots and press through the changed screens. `--delay MS` on the mock slows every answer, to see loading states.
 - Timers: a step whose text says "5 seconds" gets a 5-second timer, which is the quickest way to see the alert. To test the Wakeup, start a timer, press Back until the app closes, and wait.
 - Watch the heap line `pebble logs` prints when the app closes: `Still allocated <0B>` means every window and layer was freed.
-- The emulator plays neither the speaker nor the vibration motor, has no microphone and no touchscreen. Sound, vibration, voice search and touch navigation need a Pebble Time 2. Report them as unverified.
+- The emulator plays neither the speaker nor the vibration motor, has no microphone and no touchscreen. Sound needs a Pebble Time 2; vibration, voice search and touch navigation need either watch. Report them as unverified.
+- Layout changes: take screenshots on emery and gabbro. A change meant for one shape must leave the other's screenshots identical.
 
 ## Rules that are easy to break
 

@@ -5,7 +5,8 @@
 #include "timers.h"
 #include "ui.h"
 
-#define BAR_W 34
+// Round screens: the text moves down to the middle of the circle.
+#define ROUND_DY 14
 
 static Window *s_window;
 static Layer *s_layer;
@@ -17,43 +18,37 @@ static void prv_update(Layer *layer, GContext *ctx) {
   graphics_context_set_fill_color(ctx, UI_HOT);
   graphics_fill_rect(ctx, b, 0, GCornerNone);
 
-  // Action bar.
-  const GRect bar = GRect(b.size.w - BAR_W, 0, BAR_W, b.size.h);
-  graphics_context_set_fill_color(ctx, GColorBlack);
-  graphics_fill_rect(ctx, bar, 0, GCornerNone);
-  const IconId icons[] = {IconPlus, IconDismiss, IconStep};
-  const int16_t centers[] = {(int16_t)(b.size.h / 6), (int16_t)(b.size.h / 2), (int16_t)(b.size.h * 5 / 6)};
-  for (int i = 0; i < 3; i++) {
-    const GSize s = ui_icon_size(icons[i]);
-    ui_icon_draw(ctx, icons[i], GPoint((int16_t)(bar.origin.x + (BAR_W - s.w) / 2), (int16_t)(centers[i] - s.h / 2)),
-                 i == 1 ? UI_ACCENT : UI_FG);
-  }
+  static const IconId icons[] = {IconPlus, IconDismiss, IconStep};
+  const GColor colors[] = {UI_FG, UI_ACCENT, UI_FG};
+  const GRect content = ui_draw_action_bar(ctx, b, GColorBlack, icons, colors);
   if (!t) {
     return;
   }
 
-  const int16_t w = b.size.w - BAR_W;
+  const int16_t x = content.origin.x;
+  const int16_t w = content.size.w;
+  const int16_t dy = UI_ROUND ? ROUND_DY : 0;
   const int32_t over = -timers_left(s_slot);
   // The bell rocks while it rings.
   const GSize bell = ui_icon_size(IconBell);
   const int16_t rock = (int16_t)((over % 2) ? 2 : -2);
-  ui_icon_draw(ctx, IconBell, GPoint((int16_t)((w - bell.w) / 2 + rock), 18), GColorBlack);
+  ui_icon_draw(ctx, IconBell, GPoint((int16_t)(x + (w - bell.w) / 2 + rock), (int16_t)(18 + dy)), GColorBlack);
 
   graphics_context_set_text_color(ctx, GColorBlack);
-  graphics_draw_text(ctx, "Time\u2019s up", ui_font_big_title(), GRect(4, 66, w - 8, 34), GTextOverflowModeFill,
-                     GTextAlignmentCenter, NULL);
-  graphics_draw_text(ctx, t->label, ui_font_row(), GRect(UI_PAD, 102, w - 2 * UI_PAD, 44),
+  graphics_draw_text(ctx, "Time\u2019s up", ui_font_big_title(), GRect((int16_t)(x + 4), (int16_t)(66 + dy), w - 8, 34),
+                     GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+  graphics_draw_text(ctx, t->label, ui_font_row(), GRect((int16_t)(x + UI_PAD), (int16_t)(102 + dy), w - 2 * UI_PAD, 44),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   char line[48];
   char dur[16];
   ui_format_duration(dur, sizeof(dur), t->duration);
   snprintf(line, sizeof(line), "Step %d \u00b7 %s timer", t->step + 1, dur);
-  graphics_draw_text(ctx, line, ui_font_text(), GRect(UI_PAD, 146, w - 2 * UI_PAD, 22),
+  graphics_draw_text(ctx, line, ui_font_text(), GRect((int16_t)(x + UI_PAD), (int16_t)(146 + dy), w - 2 * UI_PAD, 22),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 
   char overdue[16];
   ui_format_clock(overdue, sizeof(overdue), -over);
-  graphics_draw_text(ctx, overdue, ui_font_digits(), GRect(0, 180, w, 26), GTextOverflowModeFill,
+  graphics_draw_text(ctx, overdue, ui_font_digits(), GRect(x, (int16_t)(180 + dy), w, 26), GTextOverflowModeFill,
                      GTextAlignmentCenter, NULL);
 }
 

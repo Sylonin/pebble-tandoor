@@ -5,6 +5,8 @@
 #define MIN_VALUE 100
 #define MAX_VALUE 9900
 #define REPEAT_MS 150
+// Round screens: how far the arrows, the number and the note move down.
+#define ROUND_DY 12
 
 static Window *s_window;
 static Layer *s_layer;
@@ -26,22 +28,31 @@ static void prv_fill_arrow(GContext *ctx, const GPoint points[3]) {
 static void prv_update(Layer *layer, GContext *ctx) {
   const GRect b = layer_get_bounds(layer);
   const int16_t cx = b.size.w / 2;
+  // Round screens have no title in the status bar: it goes above the arrows, and the rest moves
+  // down to keep the number in the middle of the screen.
+  const int16_t dy = UI_ROUND ? ROUND_DY : 0;
+  const int16_t inset = UI_ROUND ? UI_ROUND_PREVIEW_INSET : UI_PAD;
+  if (UI_ROUND) {
+    graphics_context_set_text_color(ctx, UI_FG);
+    graphics_draw_text(ctx, s_title, ui_font_row(), GRect(inset, 8, (int16_t)(b.size.w - 2 * inset), 24),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  }
   char num[20];
   ui_format_x100(num, sizeof(num), s_config.value);
   graphics_context_set_antialiased(ctx, true);
   graphics_context_set_fill_color(ctx, UI_ACCENT);
   // Up and down arrows above and below the number.
-  const GPoint up[] = {{cx, 32}, {(int16_t)(cx + 12), 46}, {(int16_t)(cx - 12), 46}};
-  const GPoint down[] = {{cx, 156}, {(int16_t)(cx + 12), 142}, {(int16_t)(cx - 12), 142}};
+  const GPoint up[] = {{cx, (int16_t)(32 + dy)}, {(int16_t)(cx + 12), (int16_t)(46 + dy)}, {(int16_t)(cx - 12), (int16_t)(46 + dy)}};
+  const GPoint down[] = {{cx, (int16_t)(156 + dy)}, {(int16_t)(cx + 12), (int16_t)(142 + dy)}, {(int16_t)(cx - 12), (int16_t)(142 + dy)}};
   prv_fill_arrow(ctx, up);
   prv_fill_arrow(ctx, down);
   graphics_context_set_text_color(ctx, UI_FG);
-  graphics_draw_text(ctx, num, ui_font_digits_big(), GRect(0, 70, b.size.w, 44), GTextOverflowModeFill,
+  graphics_draw_text(ctx, num, ui_font_digits_big(), GRect(0, (int16_t)(70 + dy), b.size.w, 44), GTextOverflowModeFill,
                      GTextAlignmentCenter, NULL);
   graphics_context_set_text_color(ctx, UI_MUTED);
-  graphics_draw_text(ctx, s_unit, ui_font_text(), GRect(0, 112, b.size.w, 22), GTextOverflowModeTrailingEllipsis,
-                     GTextAlignmentCenter, NULL);
-  graphics_draw_text(ctx, s_note, ui_font_small(), GRect(UI_PAD, 172, b.size.w - 2 * UI_PAD, 20),
+  graphics_draw_text(ctx, s_unit, ui_font_text(), GRect(0, (int16_t)(112 + dy), b.size.w, 22),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  graphics_draw_text(ctx, s_note, ui_font_small(), GRect(inset, (int16_t)(172 + dy), (int16_t)(b.size.w - 2 * inset), 20),
                      GTextOverflowModeFill, GTextAlignmentCenter, NULL);
 }
 

@@ -1,7 +1,5 @@
 #include "confirm_win.h"
 
-#define BAR_W 34
-
 typedef struct {
   IconId icon;
   char title[32];
@@ -13,18 +11,10 @@ typedef struct {
 
 static void prv_update(Layer *layer, GContext *ctx) {
   const ConfirmData *d = window_get_user_data(layer_get_window(layer));
-  const GRect b = layer_get_bounds(layer);
-  const GRect bar = GRect(b.size.w - BAR_W, 0, BAR_W, b.size.h);
-  graphics_context_set_fill_color(ctx, UI_LINE);
-  graphics_fill_rect(ctx, bar, 0, GCornerNone);
-  const IconId icons[] = {IconDismiss, IconCancel};
-  const int16_t centers[] = {(int16_t)(b.size.h / 6), (int16_t)(b.size.h * 5 / 6)};
-  for (int i = 0; i < 2; i++) {
-    const GSize s = ui_icon_size(icons[i]);
-    ui_icon_draw(ctx, icons[i], GPoint((int16_t)(bar.origin.x + (BAR_W - s.w) / 2), (int16_t)(centers[i] - s.h / 2)),
-                 i == 0 ? UI_ACCENT : UI_FG);
-  }
-  ui_draw_message(ctx, GRect(0, 0, b.size.w - BAR_W, b.size.h), d->icon, UI_HOT, d->title, d->body);
+  static const IconId icons[] = {IconDismiss, IconCount, IconCancel};
+  const GColor colors[] = {UI_ACCENT, UI_FG, UI_FG};
+  const GRect content = ui_draw_action_bar(ctx, layer_get_bounds(layer), UI_LINE, icons, colors);
+  ui_draw_message(ctx, content, d->icon, UI_HOT, d->title, d->body);
 }
 
 static void prv_yes(ClickRecognizerRef recognizer, void *context) {

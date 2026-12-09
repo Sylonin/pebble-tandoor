@@ -12,6 +12,16 @@
 #define SLIDE 36
 #define MAX_STEP_INGREDIENTS 16
 #define CONTENT_MAX 4000
+// Round screens: the timer card is a cap of the circle, the step text flows inside the circle with
+// this inset and turns page by page, and arrows above and below the page say there is more.
+#define CARD_ROUND_H 64
+#define FLOW_INSET 10
+#define ARROW_H 10
+#define ROUND_PROGRESS_W 120
+#define DONE_ROUND_INSET 30
+#define DONE_ROUND_PILL_W 150
+#define RULE_H 6
+#define LABEL_H 18
 
 typedef enum { LogIdle, LogSending, LogDone, LogFailed } LogState;
 
@@ -20,6 +30,8 @@ static Layer *s_status;
 static Layer *s_progress;
 static Layer *s_content;
 static Layer *s_card;
+// Round screens: flow and paging of the step text.
+static GTextAttributes *s_attrs;
 static Animation *s_anim;
 static uint8_t s_step;
 static int16_t s_offset;
@@ -55,6 +67,12 @@ static int16_t prv_view_h(void) {
 }
 
 static int16_t prv_max_offset(void) {
+  if (UI_ROUND) {
+    // Pages turn whole, so the last one starts at a multiple of the page height.
+    const int16_t page = prv_view_h();
+    const int16_t pages = (int16_t)((s_content_h + page - 1) / page);
+    return pages > 1 ? (int16_t)((pages - 1) * page) : 0;
+  }
   const int16_t m = (int16_t)(s_content_h - prv_view_h());
   return m > 0 ? m : 0;
 }
@@ -67,28 +85,79 @@ typedef struct {
   int16_t w;
   int16_t y;
   int16_t shift;  // scroll offset and slide
+  GTextAlignment align;
+  // Round screens: the text's attributes, and where the content layer and its page are on screen.
+  GTextAttributes *attrs;
+  GRect page;
 } Pen;
+
+static Pen prv_pen(GContext *ctx) {
+  const GRect frame = layer_get_frame(s_content);
+  if (UI_ROUND) {
+    return (Pen){.ctx = ctx, .x = 0, .w = frame.size.w, .align = GTextAlignmentCenter, .attrs = s_attrs, .page = frame};
+  }
+  return (Pen){.ctx = ctx, .x = UI_PAD, .w = (int16_t)(frame.size.w - 2 * UI_PAD), .align = GTextAlignmentLeft};
+}
+
+// The height of `text` at the pen. Round screens flow it inside the circle, a page at a time: a line
+// that would cross the end of a page moves to the next one.
+static int16_t prv_text_h(const Pen *pen, const char *text, GFont font, int16_t max_h, GTextOverflowMode mode) {
+  if (!pen->attrs) {
+    return ui_text_height(text, font, pen->w, max_h);
+  }
+  graphics_text_attributes_enable_paging(
+      pen->attrs, GPoint((int16_t)(pen->page.origin.x + pen->x), (int16_t)(pen->page.origin.y + pen->y)), pen->page);
+  return graphics_text_layout_get_content_size_with_attributes(text, font, GRect(pen->x, pen->y, pen->w, max_h), mode,
+                                                               pen->align, pen->attrs)
+      .h;
+}
+
+// Draws `text` at the pen, after prv_text_h measured it there.
+static void prv_draw(const Pen *pen, const char *text, GFont font, GColor color, int16_t box_h,
+                     GTextOverflowMode mode) {
+  graphics_context_set_text_color(pen->ctx, color);
+  graphics_draw_text(pen->ctx, text, font, GRect(pen->x, (int16_t)(pen->y - pen->shift), pen->w, box_h), mode,
+                     pen->align, pen->attrs);
+}
 
 static void prv_text(Pen *pen, const char *text, GFont font, GColor color, int16_t gap_after) {
   if (!text || !text[0]) {
     return;
   }
-  const int16_t h = ui_text_height(text, font, pen->w, CONTENT_MAX);
+  const int16_t h = prv_text_h(pen, text, font, CONTENT_MAX, GTextOverflowModeWordWrap);
   if (pen->ctx) {
-    graphics_context_set_text_color(pen->ctx, color);
-    graphics_draw_text(pen->ctx, text, font, GRect(pen->x, (int16_t)(pen->y - pen->shift), pen->w, h + 4),
-                       GTextOverflowModeWordWrap, GTextAlignmentLeft, NULL);
+    prv_draw(pen, text, font, color, (int16_t)(h + 4), GTextOverflowModeWordWrap);
   }
   pen->y += h + gap_after;
 }
 
-static void prv_rule(Pen *pen) {
-  if (pen->ctx) {
-    graphics_context_set_stroke_color(pen->ctx, UI_LINE);
-    graphics_draw_line(pen->ctx, GPoint(pen->x, (int16_t)(pen->y - pen->shift)),
-                       GPoint((int16_t)(pen->x + pen->w), (int16_t)(pen->y - pen->shift)));
+// Round screens: starts the next page when fewer than `h` pixels are left on this one, so a rule
+// stays with the lines it introduces. Returns whether it did.
+static bool prv_keep(Pen *pen, int16_t h) {
+  if (!pen->attrs) {
+    return false;
   }
-  pen->y += 6;
+  const int16_t used = (int16_t)(pen->y % pen->page.size.h);
+  if (used + h <= pen->page.size.h) {
+    return false;
+  }
+  pen->y = (int16_t)(pen->y - used + pen->page.size.h);
+  return true;
+}
+
+// A rule above `keep` pixels of content. Round screens leave it out at the top of a page.
+static void prv_rule(Pen *pen, int16_t keep) {
+  if (prv_keep(pen, (int16_t)(RULE_H + keep))) {
+    return;
+  }
+  if (pen->ctx) {
+    // Round screens centre a short rule.
+    const int16_t x0 = UI_ROUND ? (int16_t)(pen->x + pen->w / 2 - 30) : pen->x;
+    const int16_t x1 = UI_ROUND ? (int16_t)(pen->x + pen->w / 2 + 30) : (int16_t)(pen->x + pen->w);
+    graphics_context_set_stroke_color(pen->ctx, UI_LINE);
+    graphics_draw_line(pen->ctx, GPoint(x0, (int16_t)(pen->y - pen->shift)), GPoint(x1, (int16_t)(pen->y - pen->shift)));
+  }
+  pen->y += RULE_H;
 }
 
 // Lays out the step; draws it when pen->ctx is set. Returns the content height.
@@ -109,35 +178,35 @@ static int16_t prv_layout_step(Pen *pen) {
   uint8_t ings[MAX_STEP_INGREDIENTS];
   const uint8_t n = model_step_ingredients(s_step, ings, MAX_STEP_INGREDIENTS);
   if (n > 0) {
-    prv_rule(pen);
+    prv_rule(pen, LABEL_H + 22);
     prv_text(pen, "YOU NEED", ui_font_small_bold(), UI_MUTED, 0);
+    // Bullets would scatter down the middle of centred lines.
+    const char *bullet = UI_ROUND ? "" : "\u2022 ";
     for (uint8_t i = 0; i < n; i++) {
       const Ingredient *ing = &r->ingredients[ings[i]];
       char text[NAME_LEN + FOOD_LEN + NOTE_LEN];
       char main[NAME_LEN + FOOD_LEN];
       model_ingredient_text(ing, main, sizeof(main));
       if (ing->note) {
-        snprintf(text, sizeof(text), "\u2022 %s, %s", main, ing->note);
+        snprintf(text, sizeof(text), "%s%s, %s", bullet, main, ing->note);
       } else {
-        snprintf(text, sizeof(text), "\u2022 %s", main);
+        snprintf(text, sizeof(text), "%s%s", bullet, main);
       }
       prv_text(pen, text, ui_font_row(), UI_FG, 0);
     }
     pen->y += 8;
   }
 
-  prv_rule(pen);
+  prv_rule(pen, LABEL_H + 44);
   if (s_step + 1 < r->step_count) {
     const Step *next = &r->steps[s_step + 1];
     prv_text(pen, "NEXT", ui_font_small_bold(), UI_ACCENT, 0);
     const char *preview = next->name ? next->name : next->text;
     if (preview) {
       // Two lines are enough to say what comes.
-      const int16_t h = ui_text_height(preview, ui_font_text(), pen->w, 44);
+      const int16_t h = prv_text_h(pen, preview, ui_font_text(), 44, GTextOverflowModeTrailingEllipsis);
       if (pen->ctx) {
-        graphics_context_set_text_color(pen->ctx, UI_MUTED);
-        graphics_draw_text(pen->ctx, preview, ui_font_text(), GRect(pen->x, (int16_t)(pen->y - pen->shift), pen->w, h),
-                           GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+        prv_draw(pen, preview, ui_font_text(), UI_MUTED, h, GTextOverflowModeTrailingEllipsis);
       }
       pen->y += h;
     }
@@ -145,26 +214,31 @@ static int16_t prv_layout_step(Pen *pen) {
     prv_text(pen, "LAST STEP", ui_font_small_bold(), UI_ACCENT, 0);
     prv_text(pen, "Press Down to finish.", ui_font_text(), UI_MUTED, 0);
   }
-  pen->y += 10;
+  // Round screens turn whole pages: a margin after the text could start an empty one.
+  pen->y += UI_ROUND ? 0 : 10;
   return pen->y;
 }
 
 static void prv_draw_done(GContext *ctx, GRect b) {
   const Recipe *r = prv_recipe();
-  const int16_t w = (int16_t)(b.size.w - 2 * UI_PAD);
+  // Round screens keep the text and the button where the circle is wide enough for them.
+  const int16_t inset = UI_ROUND ? DONE_ROUND_INSET : UI_PAD;
+  const int16_t w = (int16_t)(b.size.w - 2 * inset);
   const GSize isz = ui_icon_size(IconDone);
-  int16_t y = (int16_t)(16 - s_slide);
+  int16_t y = (int16_t)((UI_ROUND ? 24 : 16) - s_slide);
   ui_icon_draw(ctx, IconDone, GPoint((int16_t)((b.size.w - isz.w) / 2), y), UI_ACCENT);
   y += isz.h + 6;
   graphics_context_set_text_color(ctx, UI_FG);
-  graphics_draw_text(ctx, "Enjoy your meal!", ui_font_title(), GRect(UI_PAD, y, w, 30), GTextOverflowModeFill,
+  graphics_draw_text(ctx, "Enjoy your meal!", ui_font_title(), GRect(inset, y, w, 30), GTextOverflowModeFill,
                      GTextAlignmentCenter, NULL);
   y += 30;
   graphics_context_set_text_color(ctx, UI_MUTED);
-  graphics_draw_text(ctx, r->name, ui_font_text(), GRect(UI_PAD, y, w, 44), GTextOverflowModeTrailingEllipsis,
+  graphics_draw_text(ctx, r->name, ui_font_text(), GRect(inset, y, w, 44), GTextOverflowModeTrailingEllipsis,
                      GTextAlignmentCenter, NULL);
-  y = (int16_t)(b.size.h - 50);
-  const GRect pill = GRect(UI_PAD * 2, y, (int16_t)(b.size.w - 4 * UI_PAD), 34);
+  const GRect pill = UI_ROUND ? GRect((int16_t)((b.size.w - DONE_ROUND_PILL_W) / 2), (int16_t)(b.size.h - 62),
+                                      DONE_ROUND_PILL_W, 34)
+                              : GRect(UI_PAD * 2, (int16_t)(b.size.h - 50), (int16_t)(b.size.w - 4 * UI_PAD), 34);
+  y = pill.origin.y;
   const char *text = "Log as cooked";
   GColor fill = UI_ACCENT;
   GColor fg = GColorBlack;
@@ -181,7 +255,7 @@ static void prv_draw_done(GContext *ctx, GRect b) {
                      GTextOverflowModeFill, GTextAlignmentCenter, NULL);
   if (s_log == LogFailed && s_log_text[0]) {
     graphics_context_set_text_color(ctx, UI_HOT);
-    graphics_draw_text(ctx, s_log_text, ui_font_small(), GRect(UI_PAD, (int16_t)(y - 34), w, 34),
+    graphics_draw_text(ctx, s_log_text, ui_font_small(), GRect(inset, (int16_t)(y - 34), w, 34),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   }
 }
@@ -192,9 +266,13 @@ static void prv_content_update(Layer *layer, GContext *ctx) {
     prv_draw_done(ctx, b);
     return;
   }
-  Pen pen = {.ctx = ctx, .x = UI_PAD, .w = (int16_t)(b.size.w - 2 * UI_PAD), .shift = (int16_t)(s_offset - s_slide)};
+  Pen pen = prv_pen(ctx);
+  pen.shift = (int16_t)(s_offset - s_slide);
   prv_layout_step(&pen);
-  // Scroll position, as a thin bar on the right.
+  // Scroll position, as a thin bar on the right. Round screens show arrows around the page instead.
+  if (UI_ROUND) {
+    return;
+  }
   const int16_t max = (int16_t)(s_content_h - b.size.h);
   if (max > 0) {
     const int16_t bar_h = (int16_t)(b.size.h * b.size.h / s_content_h);
@@ -209,11 +287,19 @@ static void prv_measure(void) {
     s_content_h = 0;
     return;
   }
-  Pen pen = {.ctx = NULL, .x = UI_PAD, .w = (int16_t)(layer_get_bounds(s_content).size.w - 2 * UI_PAD)};
+  Pen pen = prv_pen(NULL);
   s_content_h = prv_layout_step(&pen);
 }
 
 // Progress and timer card -----------------------------------------------------------------------
+
+// A small triangle pointing up or down from `tip`.
+static void prv_arrow(GContext *ctx, GPoint tip, bool up) {
+  for (int16_t i = 0; i < 5; i++) {
+    graphics_fill_rect(ctx, GRect((int16_t)(tip.x - i), (int16_t)(up ? tip.y + i : tip.y - i), (int16_t)(2 * i + 1), 1),
+                       0, GCornerNone);
+  }
+}
 
 static void prv_progress_update(Layer *layer, GContext *ctx) {
   const GRect b = layer_get_bounds(layer);
@@ -222,10 +308,12 @@ static void prv_progress_update(Layer *layer, GContext *ctx) {
     return;
   }
   const int16_t gap = n > 20 ? 1 : 2;
-  const int16_t total = (int16_t)(b.size.w - 2 * UI_PAD);
+  // Round screens centre a shorter bar, inside the narrow top of the circle.
+  const int16_t total = UI_ROUND ? ROUND_PROGRESS_W : (int16_t)(b.size.w - 2 * UI_PAD);
+  const int16_t left = (int16_t)((b.size.w - total) / 2);
   for (uint8_t i = 0; i < n; i++) {
-    const int16_t x0 = (int16_t)(UI_PAD + total * i / n);
-    const int16_t x1 = (int16_t)(UI_PAD + total * (i + 1) / n - (i + 1 < n ? gap : 0));
+    const int16_t x0 = (int16_t)(left + total * i / n);
+    const int16_t x1 = (int16_t)(left + total * (i + 1) / n - (i + 1 < n ? gap : 0));
     GColor color = UI_LINE;
     if (i < s_step) {
       color = UI_ACCENT;
@@ -235,91 +323,189 @@ static void prv_progress_update(Layer *layer, GContext *ctx) {
     graphics_context_set_fill_color(ctx, color);
     graphics_fill_rect(ctx, GRect(x0, 1, (int16_t)(x1 - x0), 3), 1, GCornersAll);
   }
+  // Round screens: this layer reaches down to the timer card, around the page.
+  if (UI_ROUND && !prv_done_page()) {
+    graphics_context_set_fill_color(ctx, UI_MUTED);
+    if (s_to_offset > 0) {
+      prv_arrow(ctx, GPoint((int16_t)(b.size.w / 2), PROGRESS_H + 3), true);
+    }
+    if (s_to_offset < prv_max_offset()) {
+      prv_arrow(ctx, GPoint((int16_t)(b.size.w / 2), (int16_t)(b.size.h - 4)), false);
+    }
+  }
 }
 
-static void prv_card_update(Layer *layer, GContext *ctx) {
+typedef struct {
+  GColor fill;
+  GColor fg;
+  GColor icon_bg;
+  GColor icon_fg;
+  IconId icon;
+  const char *hint;
+  int32_t seconds;
+  // Seconds of the timer that have passed, and its length; a length of 0 hides the elapsed bar.
+  int32_t done;
+  int32_t duration;
+} CardLook;
+
+// Round screens: the card is the cap of the circle below the page, with the button and the time on
+// one line and the hint under them.
+static void prv_draw_round_card(GContext *ctx, const Layer *layer, const CardLook *look) {
   const GRect b = layer_get_bounds(layer);
+  const GRect frame = layer_get_frame(layer);
+  const GSize screen = layer_get_bounds(window_get_root_layer(s_window)).size;
+  graphics_context_set_antialiased(ctx, true);
+  graphics_context_set_fill_color(ctx, look->fill);
+  graphics_fill_circle(ctx, GPoint((int16_t)(b.size.w / 2), (int16_t)(screen.h / 2 - frame.origin.y)),
+                       (uint16_t)(screen.w / 2 + 2));
+
+  char clock[16];
+  ui_format_clock(clock, sizeof(clock), look->seconds);
+  const GSize csz = graphics_text_layout_get_content_size(clock, ui_font_digits(), GRect(0, 0, 120, 26),
+                                                          GTextOverflowModeFill, GTextAlignmentLeft);
+  const int16_t r = 12;
+  const int16_t x = (int16_t)((b.size.w - 2 * r - UI_PAD - csz.w) / 2);
+  const GPoint c = GPoint((int16_t)(x + r), 20);
+  graphics_context_set_fill_color(ctx, look->icon_bg);
+  graphics_fill_circle(ctx, c, r);
+  const IconId shown = look->icon == IconBell ? IconTimer : look->icon;
+  const GSize isz = ui_icon_size(shown);
+  ui_icon_draw(ctx, shown,
+               GPoint((int16_t)(c.x - isz.w / 2 + (shown == IconPlaySmall ? 1 : 0)), (int16_t)(c.y - isz.h / 2)),
+               look->icon_fg);
+  graphics_context_set_text_color(ctx, look->fg);
+  graphics_draw_text(ctx, clock, ui_font_digits(), GRect((int16_t)(c.x + r + UI_PAD), (int16_t)(c.y - 14), csz.w + 2, 26),
+                     GTextOverflowModeFill, GTextAlignmentLeft, NULL);
+  graphics_draw_text(ctx, look->hint, ui_font_small_bold(), GRect(0, 33, b.size.w, 18), GTextOverflowModeFill,
+                     GTextAlignmentCenter, NULL);
+  if (look->duration > 0) {
+    const int16_t full = 80;
+    graphics_context_set_fill_color(ctx, look->fg);
+    graphics_fill_rect(ctx, GRect((int16_t)((b.size.w - full) / 2), 54, (int16_t)(full * look->done / look->duration), 2),
+                       0, GCornerNone);
+  }
+}
+
+// How the timer card of the current step looks; false when the step has no timer.
+static bool prv_card_look(CardLook *look) {
   const Step *s = prv_current();
   if (!s || s->seconds <= 0) {
-    return;
+    return false;
   }
   const int slot = timers_find(prv_recipe()->id, s_step);
   const Timer *t = timers_get(slot);
   const TimerState state = t ? (TimerState)t->state : TimerIdle;
-  const GRect card = GRect(6, 4, (int16_t)(b.size.w - 12), (int16_t)(b.size.h - 10));
-  GColor fill = UI_LINE;
-  GColor fg = UI_FG;
-  GColor icon_bg = UI_ACCENT;
-  GColor icon_fg = GColorBlack;
-  IconId icon = IconPlaySmall;
-  const char *hint = "Start";
-  int32_t seconds = s->seconds;
+  *look = (CardLook){
+      .fill = UI_LINE,
+      .fg = UI_FG,
+      .icon_bg = UI_ACCENT,
+      .icon_fg = GColorBlack,
+      .icon = IconPlaySmall,
+      .hint = "Start",
+      .seconds = s->seconds,
+  };
   switch (state) {
     case TimerRunning:
-      fill = UI_HOT;
-      fg = GColorBlack;
-      icon_bg = GColorBlack;
-      icon_fg = UI_HOT;
-      icon = IconPause;
-      hint = "Pause";
-      seconds = timers_left(slot);
+      look->fill = UI_HOT;
+      look->fg = GColorBlack;
+      look->icon_bg = GColorBlack;
+      look->icon_fg = UI_HOT;
+      look->icon = IconPause;
+      look->hint = "Pause";
+      look->seconds = timers_left(slot);
       break;
     case TimerPaused:
-      fg = UI_ACCENT;
-      icon = IconPlaySmall;
-      hint = "Resume";
-      seconds = timers_left(slot);
+      look->fg = UI_ACCENT;
+      look->hint = "Resume";
+      look->seconds = timers_left(slot);
       break;
     case TimerRinging:
-      fill = UI_ACCENT;
-      fg = GColorBlack;
-      icon_bg = GColorBlack;
-      icon_fg = UI_ACCENT;
-      icon = IconBell;
-      hint = "Done";
-      seconds = timers_left(slot);
+      look->fill = UI_ACCENT;
+      look->fg = GColorBlack;
+      look->icon_bg = GColorBlack;
+      look->icon_fg = UI_ACCENT;
+      look->icon = IconBell;
+      look->hint = "Done";
+      look->seconds = timers_left(slot);
       break;
     case TimerIdle: break;
   }
-  graphics_context_set_fill_color(ctx, fill);
+  if ((state == TimerRunning || state == TimerPaused) && t->duration > 0) {
+    look->done = t->duration - look->seconds;
+    if (look->done < 0) {
+      look->done = 0;
+    }
+    look->duration = t->duration;
+  }
+  return true;
+}
+
+static void prv_card_update(Layer *layer, GContext *ctx) {
+  CardLook look;
+  if (!prv_card_look(&look)) {
+    return;
+  }
+  if (UI_ROUND) {
+    prv_draw_round_card(ctx, layer, &look);
+    return;
+  }
+  const GRect b = layer_get_bounds(layer);
+  const GRect card = GRect(6, 4, (int16_t)(b.size.w - 12), (int16_t)(b.size.h - 10));
+  graphics_context_set_fill_color(ctx, look.fill);
   graphics_fill_rect(ctx, card, 10, GCornersAll);
 
   // Round button with the action's icon.
   const int16_t r = 15;
   const GPoint c = GPoint((int16_t)(card.origin.x + 8 + r), (int16_t)(card.origin.y + card.size.h / 2));
   graphics_context_set_antialiased(ctx, true);
-  graphics_context_set_fill_color(ctx, icon_bg);
+  graphics_context_set_fill_color(ctx, look.icon_bg);
   graphics_fill_circle(ctx, c, r);
-  const IconId shown = icon == IconBell ? IconTimer : icon;
+  const IconId shown = look.icon == IconBell ? IconTimer : look.icon;
   const GSize isz = ui_icon_size(shown);
   ui_icon_draw(ctx, shown, GPoint((int16_t)(c.x - isz.w / 2 + (shown == IconPlaySmall ? 1 : 0)), (int16_t)(c.y - isz.h / 2)),
-               icon_fg);
+               look.icon_fg);
 
   char clock[16];
-  ui_format_clock(clock, sizeof(clock), seconds);
+  ui_format_clock(clock, sizeof(clock), look.seconds);
   const int16_t tx = (int16_t)(c.x + r + 10);
-  graphics_context_set_text_color(ctx, fg);
+  graphics_context_set_text_color(ctx, look.fg);
   graphics_draw_text(ctx, clock, ui_font_digits(), GRect(tx, (int16_t)(card.origin.y + 7), 90, 26),
                      GTextOverflowModeFill, GTextAlignmentLeft, NULL);
-  graphics_draw_text(ctx, hint, ui_font_small_bold(),
+  graphics_draw_text(ctx, look.hint, ui_font_small_bold(),
                      GRect(card.origin.x, (int16_t)(card.origin.y + 11), (int16_t)(card.size.w - 10), 18),
                      GTextOverflowModeFill, GTextAlignmentRight, NULL);
   // Elapsed share along the bottom edge.
-  if ((state == TimerRunning || state == TimerPaused) && t->duration > 0) {
-    int32_t done = t->duration - seconds;
-    if (done < 0) {
-      done = 0;
-    }
+  if (look.duration > 0) {
     const int16_t full = (int16_t)(card.size.w - 20);
-    const int16_t w = (int16_t)(full * done / t->duration);
-    graphics_context_set_fill_color(ctx, state == TimerRunning ? GColorBlack : UI_ACCENT);
+    const int16_t w = (int16_t)(full * look.done / look.duration);
+    graphics_context_set_fill_color(ctx, look.fg);
     graphics_fill_rect(ctx, GRect((int16_t)(card.origin.x + 10), (int16_t)(card.origin.y + card.size.h - 6), w, 2), 0,
                        GCornerNone);
   }
 }
 
+// Round screens: the progress layer reaches down to the card, so it can draw the arrows around the
+// page; the done page uses the whole body.
+static void prv_layout_round(GRect b) {
+  const int16_t card_h = prv_has_timer() ? CARD_ROUND_H : 0;
+  const int16_t bottom = (int16_t)(b.size.h - (card_h ? card_h : UI_STATUS_H));
+  layer_set_frame(s_progress, GRect(0, UI_STATUS_H, b.size.w, (int16_t)(bottom - UI_STATUS_H)));
+  if (prv_done_page()) {
+    layer_set_frame(s_content, ui_body_frame(b));
+  } else {
+    const int16_t top = UI_STATUS_H + PROGRESS_H + ARROW_H;
+    layer_set_frame(s_content, GRect(0, top, b.size.w, (int16_t)(bottom - ARROW_H - top)));
+  }
+  layer_set_frame(s_card, GRect(0, (int16_t)(b.size.h - card_h), b.size.w, card_h));
+  layer_set_hidden(s_card, card_h == 0);
+}
+
 static void prv_layout(void) {
   const GRect b = layer_get_bounds(window_get_root_layer(s_window));
+  if (UI_ROUND) {
+    prv_layout_round(b);
+    return;
+  }
   const int16_t top = UI_STATUS_H + PROGRESS_H;
   const int16_t card_h = prv_has_timer() ? CARD_H : 0;
   layer_set_frame(s_content, GRect(0, top, b.size.w, (int16_t)(b.size.h - top - card_h)));
@@ -333,6 +519,9 @@ static void prv_anim_update(Animation *animation, const AnimationProgress progre
   s_offset = (int16_t)(s_from_offset + (s_to_offset - s_from_offset) * progress / ANIMATION_NORMALIZED_MAX);
   s_slide = (int16_t)(s_from_slide - s_from_slide * progress / ANIMATION_NORMALIZED_MAX);
   layer_mark_dirty(s_content);
+  if (UI_ROUND) {
+    layer_mark_dirty(s_progress);
+  }
 }
 
 static const AnimationImplementation ANIM_IMPL = {.update = prv_anim_update};
@@ -382,7 +571,11 @@ static void prv_go(uint8_t step, int16_t slide) {
   prv_animate(0, slide);
 }
 
+// How far Up and Down scroll: round screens turn a whole page, others keep some lines in view.
 static int16_t prv_page(void) {
+  if (UI_ROUND) {
+    return prv_view_h();
+  }
   const int16_t page = (int16_t)(prv_view_h() - 44);
   return page < 40 ? 40 : page;
 }
@@ -546,6 +739,10 @@ static void prv_load(Window *window) {
   layer_add_child(root, s_card);
   layer_add_child(root, s_progress);
   layer_add_child(root, s_status);
+  if (UI_ROUND) {
+    s_attrs = graphics_text_attributes_create();
+    graphics_text_attributes_enable_screen_text_flow(s_attrs, FLOW_INSET);
+  }
 }
 
 static void prv_appear(Window *window) {
@@ -569,6 +766,10 @@ static void prv_unload(Window *window) {
   layer_destroy(s_card);
   layer_destroy(s_progress);
   ui_status_destroy(s_status);
+  if (s_attrs) {
+    graphics_text_attributes_destroy(s_attrs);
+    s_attrs = NULL;
+  }
   s_content = NULL;
   s_card = NULL;
   window_destroy(s_window);

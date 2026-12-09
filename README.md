@@ -1,6 +1,6 @@
 # Tandoor for Pebble
 
-A Pebble Time 2 app for [Tandoor](https://tandoor.dev), the self-hosted recipe manager. Browse your recipes on the watch, cook one step by step with timers that ring on your wrist, and tick off your shopping list in the shop.
+A Pebble Time 2 and Pebble Round 2 app for [Tandoor](https://tandoor.dev), the self-hosted recipe manager. Browse your recipes on the watch, cook one step by step with timers that ring on your wrist, and tick off your shopping list in the shop.
 
 <p>
   <img src="docs/screenshots/home.png" width="200" alt="Home: continue cooking, two timers running, and the ways to browse">
@@ -16,17 +16,27 @@ A Pebble Time 2 app for [Tandoor](https://tandoor.dev), the self-hosted recipe m
   <img src="docs/screenshots/shopping-recipes.png" width="200" alt="The recipes on the shopping list with their servings and meal plan day">
 </p>
 
+On Pebble Round 2, the same screens follow the circle:
+
+<p>
+  <img src="docs/screenshots/round-home.png" width="200" alt="Round home: continue cooking and a running timer, the selected row large in the middle">
+  <img src="docs/screenshots/round-recipe.png" width="200" alt="A recipe on the round screen: name, time and servings above Start cooking">
+  <img src="docs/screenshots/round-step.png" width="200" alt="A cooking step on the round screen, with its timer running in the cap at the bottom">
+  <img src="docs/screenshots/round-alert.png" width="200" alt="A timer alert on the round screen, with the action bar along the right edge">
+  <img src="docs/screenshots/round-shopping.png" width="200" alt="Shopping list items in the Dairy and Eggs section on the round screen">
+</p>
+
 - **Browse** your meal plan for the week, search by voice, or go through recent recipes, books, keywords or all recipes. Surprise me opens a random recipe.
 - **Read a recipe**: its times and servings, an ingredient checklist for your mise en place, and the steps. Change the servings and every amount follows.
 - **Cook** one step at a time in large type, with the step's ingredients below it and a peek at what comes next. Up and Down scroll, then move to the previous or next step.
-- **Timers** come from the step's time in Tandoor, or from the first duration in its text ("simmer for 20 minutes"). Select starts, pauses and resumes them. Several can run at once. They ring with vibration and a chime on the speaker, also when the app is closed, and the launcher shows the next one counting down.
+- **Timers** come from the step's time in Tandoor, or from the first duration in its text ("simmer for 20 minutes"). Select starts, pauses and resumes them. Several can run at once. They ring with vibration, and on Pebble Time 2 with a chime on the speaker, also when the app is closed. The launcher shows the next one counting down.
 - **Log the cook** in Tandoor from the last page.
 - **Shop** with your Tandoor shopping list: one row per food with the amounts added up, grouped by aisle in your store's order. Tick items off, also with no signal in the shop: the ticks sync when Tandoor is back. Postpone an item with Shop later, move it to another category or list, delete it, or tell Tandoor never to add it again. Change the servings of a recipe on the list, and every amount follows, or take the recipe off the list.
 - Leave and come back later: Home offers to continue where you stopped.
 
 ## Requirements
 
-- A Pebble Time 2 and the Pebble app from Core Devices.
+- A Pebble Time 2 or Pebble Round 2, and the Pebble app from Core Devices.
 - A Tandoor server (version 2) that your phone can reach, and an API token for it.
 
 ## Getting started
@@ -57,7 +67,7 @@ A Pebble Time 2 app for [Tandoor](https://tandoor.dev), the self-hosted recipe m
 | Keep the backlight on while cooking | On |
 | Timer sound | On |
 
-The watch's own settings come first: when it mutes its speaker (always, or in Quiet Time), timers only vibrate.
+The watch's own settings come first: when it mutes its speaker (always, or in Quiet Time), timers only vibrate. Pebble Round 2 has no speaker, so its settings page leaves out Timer sound.
 
 ## Limits
 
@@ -73,10 +83,10 @@ The watch's own settings come first: when it mutes its speaker (always, or in Qu
 You need the Pebble SDK 4.44 or later and Node.js. With Nix, `devenv shell` (or direnv with the bundled `.envrc`) provides Node.js, pebble-tool and the linters. Run `pebble sdk install latest` once to get the SDK. `lint` runs clang-tidy on the C code and Biome on the JS, HTML and CSS.
 
 ```sh
-pebble build                             # emery (Pebble Time 2)
+pebble build                             # emery (Pebble Time 2) and gabbro (Pebble Round 2)
 npm test                                 # PKJS tests (node --test test/*.test.cjs)
 python3 tools/mock-tandoor/server.py     # a fake Tandoor for the emulator
-pebble install --emulator emery
+pebble install --emulator emery          # or --emulator gabbro
 ```
 
 See `docs/design.md` for how the parts fit together, and `AGENTS.md` for the project's working notes.

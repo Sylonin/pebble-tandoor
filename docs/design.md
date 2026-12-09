@@ -19,7 +19,7 @@ The watch never talks to the network. PKJS never decides what the watch shows; i
 | Cook | `cook_win.c` | One step: progress bar, step number and name, the instruction in large type, the step's ingredients and a timer card. | Up and Down scroll; past the top or bottom they move to the previous or next step. Select starts, pauses or resumes the step's timer, or moves on when the step has none. Long Select opens the step menu. |
 | Done | `cook_win.c` | The last page after the last step. | Select logs the cook in Tandoor (once), Back returns. |
 | Timers | `timers_win.c` | Every timer with a live countdown. | Select opens the timer menu: pause or resume, add a minute, go to the step, cancel. |
-| Alert | `alert_win.c` | A finished timer: full screen, vibration and a chime on the speaker until dismissed. | Up adds a minute, Select dismisses, Down opens the step. |
+| Alert | `alert_win.c` | A finished timer: full screen, vibration and, on watches with a speaker, a chime until dismissed. | Up adds a minute, Select dismisses, Down opens the step. |
 | Shopping | `shop_win.c` | The shopping list. Top rows: a summary (count to buy, when the list was loaded), the store and the list filter (when Tandoor has stores or lists) and the recipes on the list. Then one row per food, in sections: one per supermarket category, Later, Completed. | Select on a food ticks or unticks it; on the summary loads the list again; on Store or List opens a picker; on Recipes opens On the list. Long Select on a food opens its menu: Shop later or Shop now, Move to category, Move to list, Never auto-add, Delete (Uncheck and Delete on a ticked food). |
 | On the list | `shop_recipes_win.c` | The recipes with items on the shopping list, with their servings and meal plan day. | Select opens the menu: Open recipe, Change servings, Remove from list. |
 | Confirm | `confirm_win.c` | An icon, a question and what will happen, before Delete, Never auto-add and Remove from list. | Up confirms; Down and Back cancel. |
@@ -31,6 +31,17 @@ The status bar on every screen but the alert shows the time, and the next timer 
 Tandoor's brand is charcoal with an orange and amber flame. The app uses a black background with white text, amber (`GColorChromeYellow`) for highlights and selection, orange (`GColorOrange`) for timers and alerts, and light grey for secondary text. Icons are 2-bit palette PNGs drawn as alpha masks; `ui_icon_draw` repaints their palette in the colour a row needs, so one file serves highlighted and plain rows.
 
 Fonts: Gothic 24 Bold for titles, Gothic 18 Bold and Gothic 14 for menu rows, Gothic 24 for step text (it is read at arm's length), and LECO numbers for timers.
+
+### Round screens
+
+Pebble Round 2 (gabbro, 260×260) runs the same windows as Pebble Time 2 (emery, 200×228). `UI_ROUND` in `ui.h` is true on round screens. Windows test it with a plain `if`, so both layouts compile on every build and the emery layout stays as it was.
+
+- Status bar: the time or the next timer, centred, with no title. Lists name themselves in a header instead: the list's title and count, Timers, On the list, Shopping list.
+- Menus keep the selected row in the middle of the screen. It is drawn large, with up to three lines of title and the subtitle under them. The other rows are one centred line, 32 px high. `ui_body_frame` leaves 22 px at the bottom as well as at the top, so the middle row is the screen's middle.
+- Recipe: the header is a row above Start cooking that is never highlighted. The window opens on Start cooking; moving up to the header shows the description.
+- Cook: the step text is centred and flows inside the circle (`graphics_text_attributes_enable_screen_text_flow`). It turns a page at a time (`graphics_text_attributes_enable_paging`), and small arrows above and below the page show that there is more. The progress bar is shorter and centred. The timer card is the cap of the circle below the page.
+- Alert and Confirm draw their action bar as a crescent along the right edge (`ui_draw_action_bar`).
+- Pebble Round 2 has no speaker. Timers only vibrate there, and the settings page hides Timer sound.
 
 ## Timers
 
@@ -229,7 +240,7 @@ Saving another server address forgets the three shopping keys.
 
 | type | Fields | Answer |
 | --- | --- | --- |
-| `status` | | `{ok, server, hasToken, settings}` |
+| `status` | | `{ok, server, hasToken, settings, speaker}`. `speaker` is false on Pebble Round 2, which has no speaker; the page then hides Timer sound. |
 | `save` | `server`, `token`, `settings` | Tests the server with `GET /api/recipe/?page_size=1`, then saves. An empty token keeps the saved one when the host is unchanged; a pasted `Bearer ` prefix is dropped. `{ok, message, count, server}`, where `server` is the normalised address. |
 | `signout` | | Forgets the token. `{ok}` |
 

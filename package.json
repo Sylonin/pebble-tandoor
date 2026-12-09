@@ -2,7 +2,7 @@
   "name": "pebble-tandoor",
   "author": "Sylonin",
   "version": "1.1.0",
-  "description": "Browse your Tandoor recipes on a Pebble Time 2, cook them step by step with timers that ring on the watch, and tick off your shopping list.",
+  "description": "Browse your Tandoor recipes on a Pebble Time 2 or Pebble Round 2, cook them step by step with timers that ring on the watch, and tick off your shopping list.",
   "license": "GPL-3.0-or-later",
   "keywords": [
     "pebble-app"
@@ -17,7 +17,8 @@
     "sdkVersion": "3",
     "enableMultiJS": true,
     "targetPlatforms": [
-      "emery"
+      "emery",
+      "gabbro"
     ],
     "watchapp": {
       "watchface": false

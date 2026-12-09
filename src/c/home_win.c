@@ -14,6 +14,7 @@
 #define LABEL_H 22
 #define ROW_H 38
 #define COOK_ROW_H 46
+#define HERO_ROUND_INSET 30
 
 typedef enum {
   RowResume,
@@ -90,10 +91,6 @@ static int16_t prv_header_height(MenuLayer *menu, uint16_t section, void *contex
   return LABEL_H + 4;
 }
 
-static int16_t prv_cell_height(MenuLayer *menu, MenuIndex *index, void *context) {
-  return index->section == SectionCooking ? COOK_ROW_H : ROW_H;
-}
-
 static const char *prv_greeting(void) {
   const time_t now = time(NULL);
   const struct tm *t = localtime(&now);
@@ -120,16 +117,24 @@ static void prv_draw_header(GContext *ctx, const Layer *cell, uint16_t section, 
     ui_draw_section_header(ctx, cell, section == SectionPlanning ? "PLANNING & SHOPPING" : "RECIPES");
     return;
   }
+  // Round screens centre the greeting where the circle narrows above the selected row.
+  const int16_t inset = UI_ROUND ? HERO_ROUND_INSET : UI_PAD;
+  const GTextAlignment align = UI_ROUND ? GTextAlignmentCenter : GTextAlignmentLeft;
   graphics_context_set_text_color(ctx, UI_FG);
-  graphics_draw_text(ctx, prv_greeting(), ui_font_title(), GRect(UI_PAD, 2, b.size.w - 2 * UI_PAD, 30),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+  graphics_draw_text(ctx, prv_greeting(), ui_font_title(), GRect(inset, 2, b.size.w - 2 * inset, 30),
+                     GTextOverflowModeTrailingEllipsis, align, NULL);
   const char *host = model_host();
   graphics_context_set_text_color(ctx, UI_MUTED);
-  graphics_draw_text(ctx, host[0] ? host : "Tandoor recipes", ui_font_small(),
-                     GRect(UI_PAD, 30, b.size.w - 2 * UI_PAD, 18), GTextOverflowModeTrailingEllipsis,
-                     GTextAlignmentLeft, NULL);
+  graphics_draw_text(ctx, host[0] ? host : "Tandoor recipes", ui_font_small(), GRect(inset, 30, b.size.w - 2 * inset, 18),
+                     GTextOverflowModeTrailingEllipsis, align, NULL);
   if (s_cook_count) {
     graphics_context_set_text_color(ctx, UI_ACCENT);
+    if (UI_ROUND) {
+      graphics_draw_text(ctx, "COOKING", ui_font_small_bold(),
+                         GRect(inset, HERO_H + LABEL_H - 19, b.size.w - 2 * inset, 18), GTextOverflowModeFill,
+                         GTextAlignmentCenter, NULL);
+      return;
+    }
     graphics_draw_text(ctx, "COOKING", ui_font_small_bold(), GRect(UI_PAD, HERO_H + LABEL_H - 19, b.size.w, 18),
                        GTextOverflowModeFill, GTextAlignmentLeft, NULL);
     graphics_context_set_stroke_color(ctx, UI_LINE);
@@ -137,26 +142,36 @@ static void prv_draw_header(GContext *ctx, const Layer *cell, uint16_t section, 
   }
 }
 
-static void prv_draw_row(GContext *ctx, const Layer *cell, MenuIndex *index, void *context) {
+typedef struct {
+  IconId icon;
+  const char *title;
+  char title_buf[16];
+  char sub[64];
+} RowText;
+
+// What a row shows; false when there is nothing to show.
+static bool prv_row_text(const MenuIndex *index, RowText *out) {
+  out->sub[0] = '\0';
   if (index->section != SectionCooking) {
     const BrowseRow *row = prv_browse(index);
-    ui_draw_row(ctx, cell, row->icon, row->title, NULL);
-    return;
+    out->icon = row->icon;
+    out->title = row->title;
+    return true;
   }
-  char sub[64];
   if (s_cook_rows[index->row] == RowResume) {
     const Session *session = model_session();
     if (!session) {
-      return;
+      return false;
     }
-    snprintf(sub, sizeof(sub), "Step %d \u00b7 %s", session->step + 1, session->name);
-    ui_draw_row(ctx, cell, IconResume, "Continue cooking", sub);
-    return;
+    snprintf(out->sub, sizeof(out->sub), "Step %d \u00b7 %s", session->step + 1, session->name);
+    out->icon = IconResume;
+    out->title = "Continue cooking";
+    return true;
   }
   uint8_t slots[MAX_TIMERS];
   const uint8_t n = timers_sorted(slots);
   if (n == 0) {
-    return;
+    return false;
   }
   const Timer *t = timers_get(slots[0]);
   char clock[16];
@@ -165,15 +180,35 @@ static void prv_draw_row(GContext *ctx, const Layer *cell, MenuIndex *index, voi
   } else {
     ui_format_clock(clock, sizeof(clock), timers_left(slots[0]));
   }
+  out->icon = IconTimer;
   if (n == 1) {
-    snprintf(sub, sizeof(sub), "Step %d \u00b7 %s%s", t->step + 1, clock, t->state == TimerPaused ? ", paused" : "");
-    ui_draw_row(ctx, cell, IconTimer, t->label, sub);
-    return;
+    snprintf(out->sub, sizeof(out->sub), "Step %d \u00b7 %s%s", t->step + 1, clock,
+             t->state == TimerPaused ? ", paused" : "");
+    out->title = t->label;
+    return true;
   }
-  char title[16];
-  snprintf(title, sizeof(title), "%d timers", n);
-  snprintf(sub, sizeof(sub), "Next %s \u00b7 %s", clock, t->label);
-  ui_draw_row(ctx, cell, IconTimer, title, sub);
+  snprintf(out->title_buf, sizeof(out->title_buf), "%d timers", n);
+  snprintf(out->sub, sizeof(out->sub), "Next %s \u00b7 %s", clock, t->label);
+  out->title = out->title_buf;
+  return true;
+}
+
+static int16_t prv_cell_height(MenuLayer *menu, MenuIndex *index, void *context) {
+  if (!UI_ROUND) {
+    return index->section == SectionCooking ? COOK_ROW_H : ROW_H;
+  }
+  RowText text;
+  if (!menu_layer_is_index_selected(menu, index) || !prv_row_text(index, &text)) {
+    return UI_ROUND_ROW_H;
+  }
+  return ui_round_row_height(menu, &(UiRow){.icon = text.icon, .title = text.title, .subtitle = text.sub});
+}
+
+static void prv_draw_row(GContext *ctx, const Layer *cell, MenuIndex *index, void *context) {
+  RowText text;
+  if (prv_row_text(index, &text)) {
+    ui_draw_row(ctx, cell, text.icon, text.title, text.sub[0] ? text.sub : NULL);
+  }
 }
 
 // Voice search ----------------------------------------------------------------------------------
@@ -277,7 +312,7 @@ static void prv_load(Window *window) {
   // Before the menu exists, so its first selection is "Continue cooking" when there is one.
   prv_rebuild();
   s_status = ui_status_create(GRect(0, 0, b.size.w, UI_STATUS_H), "Tandoor");
-  const GRect body = GRect(0, UI_STATUS_H, b.size.w, b.size.h - UI_STATUS_H);
+  const GRect body = ui_body_frame(b);
   s_menu = menu_layer_create(body);
   ui_style_menu(s_menu);
   menu_layer_set_callbacks(s_menu, NULL,

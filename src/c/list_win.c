@@ -13,6 +13,7 @@
 #define SIMPLE_ROW_H 38
 #define FOOTER_H 38
 #define HEADER_H 26
+#define HEADER_ROUND_H 46
 
 #define FIELD_SEP '\x1f'
 #define RECORD_END '\x1e'
@@ -242,13 +243,38 @@ static uint16_t prv_rows(MenuLayer *menu, uint16_t section, void *context) {
   return (uint16_t)(d->count + (prv_has_footer(d) ? 1 : 0));
 }
 
+// A row as round screens draw it.
+static UiRow prv_round_row(const ListData *d, uint16_t index) {
+  if (index >= d->count) {
+    return (UiRow){.icon = IconCount,
+                   .title = d->error ? "Couldn\u2019t load more" : "Load more",
+                   .title_color = UI_FG,
+                   .subtitle = d->error ? "Select to try again" : NULL};
+  }
+  const Row *row = &d->rows[index];
+  const IconId icon = row->type == 'b' ? IconBook : (row->type == 'k' || row->type == 'f') ? IconTag : IconCount;
+  return (UiRow){.icon = icon,
+                 .icon_color = UI_ACCENT,
+                 .title = row->title,
+                 .title_color = row->type == 'n' ? UI_MUTED : UI_FG,
+                 .subtitle = row->sub,
+                 .more = row->type == 'f'};
+}
+
 static int16_t prv_cell_height(MenuLayer *menu, MenuIndex *index, void *context) {
   ListData *d = context;
+  if (UI_ROUND) {
+    if (!menu_layer_is_index_selected(menu, index)) {
+      return UI_ROUND_ROW_H;
+    }
+    const UiRow row = prv_round_row(d, index->row);
+    return ui_round_row_height(menu, &row);
+  }
   return index->row < d->count ? d->rows[index->row].height : FOOTER_H;
 }
 
 static int16_t prv_header_height(MenuLayer *menu, uint16_t section, void *context) {
-  return HEADER_H;
+  return UI_ROUND ? HEADER_ROUND_H : HEADER_H;
 }
 
 static void prv_draw_header(GContext *ctx, const Layer *cell, uint16_t section, void *context) {
@@ -264,7 +290,21 @@ static void prv_draw_header(GContext *ctx, const Layer *cell, uint16_t section, 
   } else {
     snprintf(text, sizeof(text), total == 1 ? "1 RECIPE" : "%d RECIPES", (int)total);
   }
-  ui_draw_section_header(ctx, cell, text);
+  if (!UI_ROUND) {
+    ui_draw_section_header(ctx, cell, text);
+    return;
+  }
+  // Round status bars have no title, so the list names itself above its count.
+  const GRect b = layer_get_bounds(cell);
+  graphics_context_set_fill_color(ctx, UI_BG);
+  graphics_fill_rect(ctx, b, 0, GCornerNone);
+  const GRect line = GRect(UI_ROUND_PREVIEW_INSET, 0, (int16_t)(b.size.w - 2 * UI_ROUND_PREVIEW_INSET), 22);
+  graphics_context_set_text_color(ctx, UI_FG);
+  graphics_draw_text(ctx, d->title, ui_font_row(), line, GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter,
+                     NULL);
+  graphics_context_set_text_color(ctx, UI_ACCENT);
+  graphics_draw_text(ctx, text, ui_font_small_bold(), GRect(line.origin.x, 22, line.size.w, 18),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 }
 
 static void prv_draw_footer(GContext *ctx, const Layer *cell, const ListData *d) {
@@ -299,6 +339,11 @@ static void prv_draw_row(GContext *ctx, const Layer *cell, MenuIndex *index, voi
   ListData *d = context;
   if (index->row >= d->count) {
     prv_draw_footer(ctx, cell, d);
+    return;
+  }
+  if (UI_ROUND) {
+    const UiRow row = prv_round_row(d, index->row);
+    ui_draw_round_row(ctx, cell, &row);
     return;
   }
   const Row *row = &d->rows[index->row];
@@ -389,7 +434,7 @@ static void prv_load(Window *window) {
   Layer *root = window_get_root_layer(window);
   const GRect b = layer_get_bounds(root);
   d->status = ui_status_create(GRect(0, 0, b.size.w, UI_STATUS_H), d->title);
-  const GRect body = GRect(0, UI_STATUS_H, b.size.w, b.size.h - UI_STATUS_H);
+  const GRect body = ui_body_frame(b);
   d->menu = menu_layer_create(body);
   ui_style_menu(d->menu);
   menu_layer_set_callbacks(d->menu, d,

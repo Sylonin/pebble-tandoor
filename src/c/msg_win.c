@@ -18,7 +18,7 @@ static void prv_load(Window *window) {
   Layer *root = window_get_root_layer(window);
   const GRect b = layer_get_bounds(root);
   data->status = ui_status_create(GRect(0, 0, b.size.w, UI_STATUS_H), NULL);
-  data->layer = layer_create(GRect(0, UI_STATUS_H, b.size.w, b.size.h - UI_STATUS_H));
+  data->layer = layer_create(ui_body_frame(b));
   layer_set_update_proc(data->layer, prv_update);
   layer_add_child(root, data->status);
   layer_add_child(root, data->layer);

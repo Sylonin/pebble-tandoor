@@ -792,6 +792,12 @@ test('settings are two switches that default to on', () => {
   assert.deepEqual(t.cleanSettings('x'), { backlight: 1, sound: 1 });
 });
 
+test('only Pebble Round 2 lacks the speaker the timer sound needs', () => {
+  assert.equal(t.watchHasSpeaker('emery'), true);
+  assert.equal(t.watchHasSpeaker('gabbro'), false);
+  assert.equal(t.watchHasSpeaker(undefined), true);
+});
+
 test('the limits are the ones docs/design.md lists', () => {
   assert.deepEqual(
     [LIMIT.title, LIMIT.subtitle, LIMIT.name, LIMIT.description, LIMIT.servingsText, LIMIT.keywords, LIMIT.stepName, LIMIT.stepText, LIMIT.unit, LIMIT.food, LIMIT.note, LIMIT.records, LIMIT.steps, LIMIT.ingredients, LIMIT.data],

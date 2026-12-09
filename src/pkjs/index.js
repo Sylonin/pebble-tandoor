@@ -1094,8 +1094,24 @@ function onShopAct(payload) {
 
 // Settings page. Requests from src/config.html, answered through e.respond.
 
+// Whether the watch can play the timer sound; when the phone app can't say, the setting stays.
+function watchSpeaker() {
+  try {
+    var info = Pebble.getActiveWatchInfo();
+    return tandoor.watchHasSpeaker(info && info.platform);
+  } catch (_e) {
+    return true;
+  }
+}
+
 function pageStatus() {
-  return { ok: true, server: savedServer(), hasToken: readItem('token').trim() !== '', settings: loadSettings() };
+  return {
+    ok: true,
+    server: savedServer(),
+    hasToken: readItem('token').trim() !== '',
+    settings: loadSettings(),
+    speaker: watchSpeaker()
+  };
 }
 
 // Whatever changed what the watch may do: new state for the watch, and nothing stale in flight.

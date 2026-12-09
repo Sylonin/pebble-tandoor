@@ -279,6 +279,14 @@ void ui_format_time(char *buf, size_t size, time_t when) {
 
 // Drawing -------------------------------------------------------------------------------------
 
+#define ROUND_MESSAGE_W 208
+#define ROUND_TOAST_W 164
+#define ACTION_BAR_W 34
+// Round screens: the action bar is the part of this circle inside the screen's right edge, with the
+// icons this far apart.
+#define ROUND_BAR_R 274
+#define ROUND_BAR_STEP 41
+
 void ui_draw_loading(GContext *ctx, GRect rect, uint8_t frame) {
   const int16_t cx = rect.origin.x + rect.size.w / 2;
   const int16_t cy = rect.origin.y + rect.size.h / 2;
@@ -291,7 +299,12 @@ void ui_draw_loading(GContext *ctx, GRect rect, uint8_t frame) {
 }
 
 void ui_draw_message(GContext *ctx, GRect rect, IconId icon, GColor icon_color, const char *title, const char *body) {
-  const int16_t w = rect.size.w - 2 * UI_PAD;
+  int16_t w = rect.size.w - 2 * UI_PAD;
+  if (UI_ROUND && w > ROUND_MESSAGE_W) {
+    // Keeps the lines above and below the middle inside the circle.
+    w = ROUND_MESSAGE_W;
+  }
+  const int16_t x = (int16_t)(rect.origin.x + (rect.size.w - w) / 2);
   const GSize isz = ui_icon_size(icon);
   const int16_t title_h = ui_text_height(title, ui_font_title(), w, 60);
   const int16_t body_h = ui_text_height(body, ui_font_text(), w, 100);
@@ -303,14 +316,53 @@ void ui_draw_message(GContext *ctx, GRect rect, IconId icon, GColor icon_color, 
   ui_icon_draw(ctx, icon, GPoint((int16_t)(rect.origin.x + (rect.size.w - isz.w) / 2), y), icon_color);
   y += isz.h + 6;
   graphics_context_set_text_color(ctx, UI_FG);
-  graphics_draw_text(ctx, title, ui_font_title(), GRect(rect.origin.x + UI_PAD, y, w, title_h + 4),
-                     GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+  graphics_draw_text(ctx, title, ui_font_title(), GRect(x, y, w, title_h + 4), GTextOverflowModeWordWrap,
+                     GTextAlignmentCenter, NULL);
   y += title_h + 2;
   if (body && body[0]) {
     graphics_context_set_text_color(ctx, UI_MUTED);
-    graphics_draw_text(ctx, body, ui_font_text(), GRect(rect.origin.x + UI_PAD, y, w, body_h + 4),
-                       GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+    graphics_draw_text(ctx, body, ui_font_text(), GRect(x, y, w, body_h + 4), GTextOverflowModeWordWrap,
+                       GTextAlignmentCenter, NULL);
   }
+}
+
+GRect ui_body_frame(GRect bounds) {
+  const int16_t bottom = UI_ROUND ? UI_STATUS_H : 0;
+  return GRect(0, UI_STATUS_H, bounds.size.w, (int16_t)(bounds.size.h - UI_STATUS_H - bottom));
+}
+
+GRect ui_draw_action_bar(GContext *ctx, GRect bounds, GColor fill, const IconId icons[3], const GColor colors[3]) {
+  const int16_t w = bounds.size.w;
+  const int16_t h = bounds.size.h;
+  graphics_context_set_fill_color(ctx, fill);
+  int16_t centers[3];
+  GRect content;
+  if (UI_ROUND) {
+    const int16_t left = (int16_t)(w - ACTION_BAR_WIDTH);
+    graphics_context_set_antialiased(ctx, true);
+    graphics_fill_circle(ctx, GPoint((int16_t)(left + ROUND_BAR_R), (int16_t)(h / 2)), ROUND_BAR_R);
+    centers[0] = (int16_t)(h / 2 - ROUND_BAR_STEP);
+    centers[1] = (int16_t)(h / 2);
+    centers[2] = (int16_t)(h / 2 + ROUND_BAR_STEP);
+    content = GRect(ACTION_BAR_WIDTH, 0, (int16_t)(w - 2 * ACTION_BAR_WIDTH), h);
+  } else {
+    graphics_fill_rect(ctx, GRect((int16_t)(w - ACTION_BAR_W), 0, ACTION_BAR_W, h), 0, GCornerNone);
+    centers[0] = (int16_t)(h / 6);
+    centers[1] = (int16_t)(h / 2);
+    centers[2] = (int16_t)(h * 5 / 6);
+    content = GRect(0, 0, (int16_t)(w - ACTION_BAR_W), h);
+  }
+  for (int i = 0; i < 3; i++) {
+    if (icons[i] == IconCount) {
+      continue;
+    }
+    const GSize s = ui_icon_size(icons[i]);
+    // Round screens: the crescent's middle, which bulges 2 px left of the column's.
+    const int16_t x = UI_ROUND ? (int16_t)(w - ACTION_BAR_WIDTH / 2 - 2 - s.w / 2)
+                               : (int16_t)(w - ACTION_BAR_W + (ACTION_BAR_W - s.w) / 2);
+    ui_icon_draw(ctx, icons[i], GPoint(x, (int16_t)(centers[i] - s.h / 2)), colors[i]);
+  }
+  return content;
 }
 
 void ui_style_menu(MenuLayer *menu) {
@@ -320,6 +372,12 @@ void ui_style_menu(MenuLayer *menu) {
 
 void ui_draw_row_colored(GContext *ctx, const Layer *cell, IconId icon, const char *title, const char *subtitle,
                          GColor sub_color) {
+  if (UI_ROUND) {
+    ui_draw_round_row(ctx, cell,
+                      &(UiRow){.icon = icon, .icon_color = UI_ACCENT, .title = title, .title_color = UI_FG,
+                               .subtitle = subtitle});
+    return;
+  }
   const GRect b = layer_get_bounds(cell);
   const bool hi = menu_cell_layer_is_highlighted(cell);
   int16_t x = UI_PAD;
@@ -350,6 +408,12 @@ void ui_draw_row(GContext *ctx, const Layer *cell, IconId icon, const char *titl
 }
 
 void ui_draw_row_value(GContext *ctx, const Layer *cell, IconId icon, const char *title, const char *value) {
+  if (UI_ROUND) {
+    ui_draw_round_row(ctx, cell,
+                      &(UiRow){.icon = icon, .icon_color = UI_ACCENT, .title = title, .title_color = UI_FG,
+                               .subtitle = value});
+    return;
+  }
   const GRect b = layer_get_bounds(cell);
   const bool hi = menu_cell_layer_is_highlighted(cell);
   const GSize isz = ui_icon_size(icon);
@@ -372,10 +436,83 @@ void ui_draw_section_header(GContext *ctx, const Layer *cell, const char *text) 
   graphics_context_set_fill_color(ctx, UI_BG);
   graphics_fill_rect(ctx, b, 0, GCornerNone);
   graphics_context_set_text_color(ctx, UI_ACCENT);
+  if (UI_ROUND) {
+    graphics_draw_text(ctx, text, ui_font_small_bold(),
+                       GRect(UI_ROUND_PREVIEW_INSET, b.size.h - 19, b.size.w - 2 * UI_ROUND_PREVIEW_INSET, 18),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+    return;
+  }
   graphics_draw_text(ctx, text, ui_font_small_bold(), GRect(UI_PAD, b.size.h - 19, b.size.w - 2 * UI_PAD, 18),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   graphics_context_set_stroke_color(ctx, UI_LINE);
   graphics_draw_line(ctx, GPoint(UI_PAD, b.size.h - 1), GPoint(b.size.w - UI_PAD, b.size.h - 1));
+}
+
+// Round rows ----------------------------------------------------------------------------------
+
+#define ROUND_TITLE_MAX_H 86  // three lines of Gothic 24 Bold
+#define ROUND_SUB_MAX_H 34    // two lines of Gothic 14
+#define ROUND_GAP 6
+
+// The room the icon and the chevron take beside the title.
+static int16_t prv_round_side(const UiRow *row) {
+  int16_t side = 0;
+  if (row->icon < IconCount) {
+    side += ui_icon_size(row->icon).w + ROUND_GAP;
+  }
+  if (row->more) {
+    side += ui_icon_size(IconChevron).w + ROUND_GAP;
+  }
+  return side;
+}
+
+static GSize prv_round_title_size(const UiRow *row, int16_t width, bool selected) {
+  return graphics_text_layout_get_content_size(row->title ? row->title : "",
+                                               selected ? ui_font_title() : ui_font_row(),
+                                               GRect(0, 0, (int16_t)(width - prv_round_side(row)),
+                                                     selected ? ROUND_TITLE_MAX_H : 22),
+                                               GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter);
+}
+
+int16_t ui_round_row_height(MenuLayer *menu, const UiRow *row) {
+  const int16_t w = (int16_t)(layer_get_bounds(menu_layer_get_layer(menu)).size.w - 2 * UI_ROUND_INSET);
+  const int16_t h = (int16_t)(prv_round_title_size(row, w, true).h +
+                              ui_text_height(row->subtitle, ui_font_small(), w, ROUND_SUB_MAX_H) + 18);
+  return h < 48 ? 48 : h;
+}
+
+void ui_draw_round_row(GContext *ctx, const Layer *cell, const UiRow *row) {
+  const GRect b = layer_get_bounds(cell);
+  const bool hi = menu_cell_layer_is_highlighted(cell);
+  const int16_t w = (int16_t)(b.size.w - 2 * (hi ? UI_ROUND_INSET : UI_ROUND_PREVIEW_INSET));
+  const GSize tsz = prv_round_title_size(row, w, hi);
+  const int16_t sub_h = hi ? ui_text_height(row->subtitle, ui_font_small(), w, ROUND_SUB_MAX_H) : 0;
+  const int16_t title_w = (int16_t)(tsz.w + 4);
+  int16_t x = (int16_t)((b.size.w - title_w - prv_round_side(row)) / 2);
+  // Gothic glyphs sit low in their line box; lift the block a little.
+  const int16_t y = (int16_t)((b.size.h - tsz.h - sub_h) / 2 - (hi ? 5 : 3));
+  // The icons line up with the middle of the letters.
+  const int16_t mid = (int16_t)(y + tsz.h / 2 + (hi ? 3 : 2));
+  if (row->icon < IconCount) {
+    const GSize isz = ui_icon_size(row->icon);
+    ui_icon_draw(ctx, row->icon, GPoint(x, (int16_t)(mid - isz.h / 2)), hi ? GColorBlack : row->icon_color);
+    x += isz.w + ROUND_GAP;
+  }
+  graphics_context_set_text_color(ctx, hi ? GColorBlack : row->title_color);
+  graphics_draw_text(ctx, row->title ? row->title : "", hi ? ui_font_title() : ui_font_row(),
+                     GRect(x, y, title_w, (int16_t)(tsz.h + 4)), GTextOverflowModeTrailingEllipsis,
+                     GTextAlignmentCenter, NULL);
+  x += title_w + ROUND_GAP;
+  if (row->more) {
+    const GSize csz = ui_icon_size(IconChevron);
+    ui_icon_draw(ctx, IconChevron, GPoint(x, (int16_t)(mid - csz.h / 2)), hi ? GColorBlack : UI_MUTED);
+  }
+  if (sub_h > 0) {
+    graphics_context_set_text_color(ctx, GColorBlack);
+    graphics_draw_text(ctx, row->subtitle, ui_font_small(),
+                       GRect((int16_t)((b.size.w - w) / 2), (int16_t)(y + tsz.h), w, (int16_t)(sub_h + 4)),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  }
 }
 
 // Status bar ----------------------------------------------------------------------------------
@@ -399,8 +536,12 @@ static void prv_status_update(Layer *layer, GContext *ctx) {
     const GSize tsz = graphics_text_layout_get_content_size(right, ui_font_small_bold(), GRect(0, 0, 80, 20),
                                                             GTextOverflowModeFill, GTextAlignmentLeft);
     const GSize isz = ui_icon_size(IconClock);
-    right_w = (int16_t)(tsz.w + isz.w + 14);
-    const GRect pill = GRect(b.size.w - right_w - 4, 3, right_w, b.size.h - 6);
+    // The pill, and the gap the title leaves before it.
+    right_w = (int16_t)(tsz.w + isz.w + 18);
+    const int16_t pill_w = (int16_t)(right_w - 4);
+    // Round screens centre the pill, a little lower, where the circle is wide enough for it.
+    const GRect pill = UI_ROUND ? GRect((int16_t)((b.size.w - pill_w) / 2), 5, pill_w, b.size.h - 6)
+                                : GRect(b.size.w - pill_w - 4, 3, pill_w, b.size.h - 6);
     graphics_context_set_fill_color(ctx, UI_HOT);
     graphics_fill_rect(ctx, pill, (uint16_t)(pill.size.h / 2), GCornersAll);
     ui_icon_draw(ctx, IconClock, GPoint(pill.origin.x + 5, (int16_t)(pill.origin.y + (pill.size.h - isz.h) / 2)),
@@ -409,7 +550,11 @@ static void prv_status_update(Layer *layer, GContext *ctx) {
     graphics_draw_text(ctx, right, ui_font_small_bold(),
                        GRect(pill.origin.x + 5 + isz.w + 3, pill.origin.y - 2, tsz.w + 2, pill.size.h),
                        GTextOverflowModeFill, GTextAlignmentLeft, NULL);
-    right_w += 4;
+  } else if (UI_ROUND) {
+    clock_copy_time_string(right, sizeof(right));
+    graphics_context_set_text_color(ctx, UI_FG);
+    graphics_draw_text(ctx, right, ui_font_small_bold(), GRect(0, 3, b.size.w, 18), GTextOverflowModeFill,
+                       GTextAlignmentCenter, NULL);
   } else {
     clock_copy_time_string(right, sizeof(right));
     right_w = 60;
@@ -419,7 +564,8 @@ static void prv_status_update(Layer *layer, GContext *ctx) {
     right_w += UI_PAD;
   }
 
-  if (data->title) {
+  // The top of a round screen has room for the clock only.
+  if (data->title && !UI_ROUND) {
     graphics_context_set_text_color(ctx, UI_ACCENT);
     graphics_draw_text(ctx, data->title, ui_font_small_bold(), GRect(UI_PAD, 1, b.size.w - UI_PAD - right_w - 4, 18),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
@@ -474,14 +620,16 @@ typedef struct {
 static void prv_toast_update(Layer *layer, GContext *ctx) {
   const ToastData *d = layer_get_data(layer);
   const GRect b = layer_get_bounds(layer);
-  const int16_t w = (int16_t)(b.size.w - 4 * UI_PAD);
-  const int16_t text_h = ui_text_height(d->text, ui_font_row(), w, 66);
+  const int16_t pill_w = UI_ROUND ? ROUND_TOAST_W : (int16_t)(b.size.w - 2 * UI_PAD);
+  const int16_t w = (int16_t)(pill_w - 2 * UI_PAD);
+  const int16_t text_h = ui_text_height(d->text, ui_font_row(), w, UI_ROUND ? 44 : 66);
   const int16_t h = (int16_t)(text_h + 12);
-  const GRect pill = GRect(UI_PAD, (int16_t)(b.size.h - h - UI_PAD), (int16_t)(b.size.w - 2 * UI_PAD), h);
+  const GRect pill = GRect((int16_t)((b.size.w - pill_w) / 2), (int16_t)(b.size.h - h - UI_PAD), pill_w, h);
   graphics_context_set_fill_color(ctx, d->error ? UI_HOT : UI_FG);
   graphics_fill_rect(ctx, pill, 10, GCornersAll);
   graphics_context_set_text_color(ctx, GColorBlack);
-  graphics_draw_text(ctx, d->text, ui_font_row(), GRect(2 * UI_PAD, (int16_t)(pill.origin.y + 3), w, text_h + 4),
+  graphics_draw_text(ctx, d->text, ui_font_row(),
+                     GRect((int16_t)(pill.origin.x + UI_PAD), (int16_t)(pill.origin.y + 3), w, text_h + 4),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 }
 

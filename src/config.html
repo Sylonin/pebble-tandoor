@@ -94,6 +94,7 @@
 
     .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 64px; margin: 0 0 8px; padding: 8px 0; border-top: 1px solid var(--line); cursor: pointer; }
     .switch-row:first-of-type { border-top: 0; }
+    .switch-row[hidden] { display: none; }
     .switch-text { display: block; min-width: 0; }
     .switch-title { display: block; font-weight: 650; }
     .switch-hint { display: block; margin-top: 2px; color: var(--muted); font-size: 14px; line-height: 1.4; font-weight: 400; }
@@ -175,7 +176,7 @@
             </span>
             <input id="backlight" class="switch" type="checkbox" checked>
           </label>
-          <label class="switch-row" for="sound">
+          <label id="sound-row" class="switch-row" for="sound">
             <span class="switch-text">
               <span class="switch-title">Timer sound</span>
               <span class="switch-hint">Play a sound on the watch when a timer ends. The watch's mute and Quiet Time still apply.</span>
@@ -239,6 +240,7 @@
       if (info.server) $('server').value = info.server;
       $('backlight').checked = settings.backlight !== 0 && settings.backlight !== false;
       $('sound').checked = settings.sound !== 0 && settings.sound !== false;
+      $('sound-row').hidden = info.speaker === false;
       showToken(!!info.hasToken);
     }
 

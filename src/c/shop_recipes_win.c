@@ -10,6 +10,7 @@
 #define MIN_ROW_H 44
 #define TITLE_MAX_H 44
 #define SUB_H 16
+#define ROUND_HEADER_H 26
 #define DONE_MS 1800
 #define ERROR_MS 3500
 
@@ -61,11 +62,35 @@ static uint16_t prv_rows(MenuLayer *menu, uint16_t section, void *context) {
 }
 
 static int16_t prv_cell_height(MenuLayer *menu, MenuIndex *index, void *context) {
+  if (UI_ROUND) {
+    if (!menu_layer_is_index_selected(menu, index)) {
+      return UI_ROUND_ROW_H;
+    }
+    const ShopRecipe *r = &shop_get()->recipes[index->row];
+    char sub[80];
+    prv_subtitle(r, sub, sizeof(sub));
+    return ui_round_row_height(menu, &(UiRow){.icon = IconCount, .title = r->name, .subtitle = sub});
+  }
   return index->row < ARRAY_LENGTH(s_heights) ? s_heights[index->row] : MIN_ROW_H;
+}
+
+// Round status bars have no title, so the list names itself.
+static int16_t prv_header_height(MenuLayer *menu, uint16_t section, void *context) {
+  return ROUND_HEADER_H;
+}
+
+static void prv_draw_header(GContext *ctx, const Layer *cell, uint16_t section, void *context) {
+  ui_draw_section_header(ctx, cell, "ON THE LIST");
 }
 
 static void prv_draw_row(GContext *ctx, const Layer *cell, MenuIndex *index, void *context) {
   const ShopRecipe *r = &shop_get()->recipes[index->row];
+  char sub[80];
+  prv_subtitle(r, sub, sizeof(sub));
+  if (UI_ROUND) {
+    ui_draw_round_row(ctx, cell, &(UiRow){.icon = IconCount, .title = r->name, .title_color = UI_FG, .subtitle = sub});
+    return;
+  }
   const GRect b = layer_get_bounds(cell);
   const bool hi = menu_cell_layer_is_highlighted(cell);
   const int16_t w = (int16_t)(b.size.w - 2 * UI_PAD);
@@ -74,8 +99,6 @@ static void prv_draw_row(GContext *ctx, const Layer *cell, MenuIndex *index, voi
   graphics_context_set_text_color(ctx, hi ? GColorBlack : UI_FG);
   graphics_draw_text(ctx, r->name, ui_font_row(), GRect(UI_PAD, y, w, title_h + 2), GTextOverflowModeTrailingEllipsis,
                      GTextAlignmentLeft, NULL);
-  char sub[80];
-  prv_subtitle(r, sub, sizeof(sub));
   graphics_context_set_text_color(ctx, hi ? GColorBlack : UI_MUTED);
   graphics_draw_text(ctx, sub, ui_font_small(), GRect(UI_PAD, (int16_t)(y + title_h), w, 18),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
@@ -180,13 +203,15 @@ static void prv_load(Window *window) {
   Layer *root = window_get_root_layer(window);
   const GRect b = layer_get_bounds(root);
   s_status = ui_status_create(GRect(0, 0, b.size.w, UI_STATUS_H), "On the list");
-  const GRect body = GRect(0, UI_STATUS_H, b.size.w, b.size.h - UI_STATUS_H);
+  const GRect body = ui_body_frame(b);
   s_menu = menu_layer_create(body);
   ui_style_menu(s_menu);
   menu_layer_set_callbacks(s_menu, NULL,
                            (MenuLayerCallbacks){
                                .get_num_rows = prv_rows,
                                .get_cell_height = prv_cell_height,
+                               .get_header_height = UI_ROUND ? prv_header_height : NULL,
+                               .draw_header = UI_ROUND ? prv_draw_header : NULL,
                                .draw_row = prv_draw_row,
                                .select_click = prv_select,
                            });

@@ -5,6 +5,8 @@
 #include "ui.h"
 
 #define ROW_H 56
+#define ROUND_FOCUS_H 92
+#define ROUND_HEADER_H 26
 
 static Window *s_window;
 static Layer *s_status;
@@ -25,7 +27,51 @@ static uint16_t prv_rows(MenuLayer *menu, uint16_t section, void *context) {
 }
 
 static int16_t prv_cell_height(MenuLayer *menu, MenuIndex *index, void *context) {
+  if (UI_ROUND) {
+    return menu_layer_is_index_selected(menu, index) ? ROUND_FOCUS_H : UI_ROUND_ROW_H;
+  }
   return ROW_H;
+}
+
+// Round status bars have no title, so the list names itself.
+static int16_t prv_header_height(MenuLayer *menu, uint16_t section, void *context) {
+  return ROUND_HEADER_H;
+}
+
+static void prv_draw_header(GContext *ctx, const Layer *cell, uint16_t section, void *context) {
+  ui_draw_section_header(ctx, cell, "TIMERS");
+}
+
+// Round screens: the selected timer's time large in the middle, the others one line each.
+static void prv_draw_round(GContext *ctx, const Layer *cell, const Timer *t, const char *clock, GColor accent) {
+  const GRect b = layer_get_bounds(cell);
+  if (!menu_cell_layer_is_highlighted(cell)) {
+    const GSize csz = graphics_text_layout_get_content_size(clock, ui_font_digits(), GRect(0, 0, 100, 26),
+                                                            GTextOverflowModeFill, GTextAlignmentLeft);
+    const int16_t room = (int16_t)(b.size.w - 2 * UI_ROUND_PREVIEW_INSET - csz.w - UI_PAD);
+    const GSize lsz = graphics_text_layout_get_content_size(t->label, ui_font_row(), GRect(0, 0, room, 22),
+                                                            GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);
+    int16_t x = (int16_t)((b.size.w - csz.w - UI_PAD - lsz.w) / 2);
+    graphics_context_set_text_color(ctx, accent);
+    graphics_draw_text(ctx, clock, ui_font_digits(), GRect(x, 3, (int16_t)(csz.w + 2), 26), GTextOverflowModeFill,
+                       GTextAlignmentLeft, NULL);
+    x += csz.w + UI_PAD;
+    graphics_context_set_text_color(ctx, UI_MUTED);
+    graphics_draw_text(ctx, t->label, ui_font_row(), GRect(x, 2, (int16_t)(lsz.w + 2), 22),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+    return;
+  }
+  graphics_context_set_text_color(ctx, GColorBlack);
+  graphics_draw_text(ctx, clock, ui_font_digits_big(), GRect(0, 6, b.size.w, 42), GTextOverflowModeFill,
+                     GTextAlignmentCenter, NULL);
+  const GRect text = GRect(UI_ROUND_INSET, 44, (int16_t)(b.size.w - 2 * UI_ROUND_INSET), 22);
+  graphics_draw_text(ctx, t->label, ui_font_row(), text, GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  const TimerState state = (TimerState)t->state;
+  const char *badge = state == TimerPaused ? "Paused \u00b7 " : state == TimerRinging ? "Done \u00b7 " : "";
+  char line[32];
+  snprintf(line, sizeof(line), "%sStep %d", badge, t->step + 1);
+  graphics_draw_text(ctx, line, ui_font_small(), GRect(text.origin.x, 66, text.size.w, 18), GTextOverflowModeFill,
+                     GTextAlignmentCenter, NULL);
 }
 
 static void prv_draw_row(GContext *ctx, const Layer *cell, MenuIndex *index, void *context) {
@@ -34,12 +80,16 @@ static void prv_draw_row(GContext *ctx, const Layer *cell, MenuIndex *index, voi
   if (!t) {
     return;
   }
-  const GRect b = layer_get_bounds(cell);
-  const bool hi = menu_cell_layer_is_highlighted(cell);
   const TimerState state = (TimerState)t->state;
   char clock[16];
   ui_format_clock(clock, sizeof(clock), timers_left(slot));
   const GColor accent = state == TimerRunning ? UI_HOT : state == TimerRinging ? UI_FG : UI_ACCENT;
+  if (UI_ROUND) {
+    prv_draw_round(ctx, cell, t, clock, accent);
+    return;
+  }
+  const GRect b = layer_get_bounds(cell);
+  const bool hi = menu_cell_layer_is_highlighted(cell);
   graphics_context_set_text_color(ctx, hi ? GColorBlack : accent);
   graphics_draw_text(ctx, clock, ui_font_digits(), GRect(UI_PAD, 5, 110, 26), GTextOverflowModeFill,
                      GTextAlignmentLeft, NULL);
@@ -138,13 +188,15 @@ static void prv_load(Window *window) {
   Layer *root = window_get_root_layer(window);
   const GRect b = layer_get_bounds(root);
   s_status = ui_status_create(GRect(0, 0, b.size.w, UI_STATUS_H), "Timers");
-  const GRect body = GRect(0, UI_STATUS_H, b.size.w, b.size.h - UI_STATUS_H);
+  const GRect body = ui_body_frame(b);
   s_menu = menu_layer_create(body);
   ui_style_menu(s_menu);
   menu_layer_set_callbacks(s_menu, NULL,
                            (MenuLayerCallbacks){
                                .get_num_rows = prv_rows,
                                .get_cell_height = prv_cell_height,
+                               .get_header_height = UI_ROUND ? prv_header_height : NULL,
+                               .draw_header = UI_ROUND ? prv_draw_header : NULL,
                                .draw_row = prv_draw_row,
                                .select_click = prv_select,
                            });

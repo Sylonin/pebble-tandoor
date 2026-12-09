@@ -14,6 +14,18 @@
 #define UI_PAD 8
 #define UI_STATUS_H 22
 
+#if defined(PBL_ROUND)
+#define UI_ROUND true
+#else
+#define UI_ROUND false
+#endif
+
+// Round screens keep a menu's selected row in the middle: it gets the full width and every detail,
+// and the other rows are one-line previews, narrow enough to stay inside the circle anywhere.
+#define UI_ROUND_ROW_H 32
+#define UI_ROUND_INSET 18
+#define UI_ROUND_PREVIEW_INSET 40
+
 typedef enum {
   IconPlan,
   IconSearch,
@@ -86,6 +98,13 @@ void ui_copy(char *dst, size_t size, const char *src);
 void ui_draw_loading(GContext *ctx, GRect rect, uint8_t frame);
 // A centred card: a large icon, a title and a sentence.
 void ui_draw_message(GContext *ctx, GRect rect, IconId icon, GColor icon_color, const char *title, const char *body);
+// The frame under the status bar for a menu or a message. Round screens keep the same margin at the
+// bottom, so a menu's selected row sits in the middle of the screen.
+GRect ui_body_frame(GRect bounds);
+// The bar of Up, Select and Down icons at the right edge, drawn on a layer that covers the window;
+// IconCount leaves a button without one. Round screens draw it as a crescent along the edge.
+// Returns the area left for the content.
+GRect ui_draw_action_bar(GContext *ctx, GRect bounds, GColor fill, const IconId icons[3], const GColor colors[3]);
 // Menu row: optional icon at left, title, optional subtitle.
 void ui_draw_row(GContext *ctx, const Layer *cell, IconId icon, const char *title, const char *subtitle);
 // The same with the subtitle in `sub_color` when the row isn't highlighted.
@@ -97,7 +116,22 @@ void ui_draw_row_value(GContext *ctx, const Layer *cell, IconId icon, const char
 void ui_draw_section_header(GContext *ctx, const Layer *cell, const char *text);
 void ui_style_menu(MenuLayer *menu);
 
-// Status bar: title at left, the clock or the next timer at right. One per window.
+// A menu row on a round screen: the icon and the title centred, and on the selected row the
+// subtitle under them. Colours apply to the other rows; the selected one is black on the accent.
+typedef struct {
+  IconId icon;  // IconCount for none
+  GColor icon_color;
+  const char *title;
+  GColor title_color;
+  const char *subtitle;
+  bool more;  // a chevron after the title: the row opens a list
+} UiRow;
+void ui_draw_round_row(GContext *ctx, const Layer *cell, const UiRow *row);
+// The height `row` needs as the selected row of `menu`; the others are UI_ROUND_ROW_H.
+int16_t ui_round_row_height(MenuLayer *menu, const UiRow *row);
+
+// Status bar: title at left, the clock or the next timer at right; round screens centre the clock
+// or the timer and leave the title out. One per window.
 Layer *ui_status_create(GRect frame, const char *title);
 void ui_status_set_title(Layer *layer, const char *title);
 void ui_status_destroy(Layer *layer);

@@ -944,6 +944,11 @@ function cleanSettings(raw) {
   };
 }
 
+// Pebble Round 2 (gabbro) has no speaker. Other and unknown watches keep the sound setting.
+function watchHasSpeaker(platform) {
+  return platform !== 'gabbro';
+}
+
 module.exports = {
   KIND: KIND,
   ERR: ERR,
@@ -984,5 +989,6 @@ module.exports = {
   notSetUp: notSetUp,
   noRecipes: noRecipes,
   connectedMessage: connectedMessage,
-  cleanSettings: cleanSettings
+  cleanSettings: cleanSettings,
+  watchHasSpeaker: watchHasSpeaker
 };

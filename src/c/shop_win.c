@@ -124,75 +124,75 @@ static uint16_t prv_rows(MenuLayer *menu, uint16_t section, void *context) {
   return section == 0 ? s_top_count : shop_get()->sections[section - 1].count;
 }
 
+// Round status bars have no title, so the list names itself above the summary.
 static int16_t prv_header_height(MenuLayer *menu, uint16_t section, void *context) {
-  return section == 0 ? 0 : HEADER_H;
+  return (section == 0 && !UI_ROUND) ? 0 : HEADER_H;
 }
 
-static int16_t prv_cell_height(MenuLayer *menu, MenuIndex *index, void *context) {
-  if (index->section == 0) {
-    return s_top[index->row] == TopSummary ? SUMMARY_H : SETTING_H;
-  }
-  const uint16_t row = prv_row_index(*index);
-  return s_heights && row < shop_get()->row_count ? s_heights[row] : MIN_ROW_H;
-}
+typedef struct {
+  UiRow row;
+  GColor sub_color;
+  char title[24];
+  char sub[48];
+} TopText;
 
-static void prv_draw_header(GContext *ctx, const Layer *cell, uint16_t section, void *context) {
-  if (section == 0) {
-    return;
-  }
-  const ShopSection *sec = &shop_get()->sections[section - 1];
-  char text[48];
-  snprintf(text, sizeof(text), "%s \u00b7 %d", sec->title, sec->count);
-  ui_draw_section_header(ctx, cell, text);
-}
-
-static void prv_draw_summary(GContext *ctx, const Layer *cell) {
+static void prv_summary_text(TopText *out) {
   const Shop *s = shop_get();
   const uint16_t n = shop_to_buy();
-  char title[24];
   if (n > 0) {
-    snprintf(title, sizeof(title), "%d to buy", n);
+    snprintf(out->title, sizeof(out->title), "%d to buy", n);
   } else {
-    snprintf(title, sizeof(title), "%s", s->row_count ? "All done" : "Nothing to buy");
+    snprintf(out->title, sizeof(out->title), "%s", s->row_count ? "All done" : "Nothing to buy");
   }
   char when[24];
   ui_format_time(when, sizeof(when), s->loaded_at);
-  char sub[48];
-  GColor color = UI_MUTED;
+  out->row.icon = IconRefresh;
   if (s->reloading) {
-    snprintf(sub, sizeof(sub), "Updating\u2026");
+    snprintf(out->sub, sizeof(out->sub), "Updating\u2026");
   } else if (s->offline) {
-    snprintf(sub, sizeof(sub), "Offline \u00b7 saved %s", when);
-    color = UI_HOT;
+    snprintf(out->sub, sizeof(out->sub), "Offline \u00b7 saved %s", when);
+    out->sub_color = UI_HOT;
   } else if (s->unsynced) {
-    snprintf(sub, sizeof(sub), "Waiting to sync");
-    color = UI_HOT;
+    snprintf(out->sub, sizeof(out->sub), "Waiting to sync");
+    out->sub_color = UI_HOT;
   } else {
-    snprintf(sub, sizeof(sub), "Updated %s", when);
+    snprintf(out->sub, sizeof(out->sub), "Updated %s", when);
   }
-  ui_draw_row_colored(ctx, cell, IconRefresh, title, sub, color);
+  // Round screens show the line under the title on the selected row only; the icon carries a warning.
+  if (UI_ROUND && (s->offline || s->unsynced)) {
+    out->row.icon = s->offline ? IconOffline : IconRefresh;
+    out->row.icon_color = UI_HOT;
+  }
 }
 
-static void prv_draw_top(GContext *ctx, const Layer *cell, uint16_t row) {
+// What a row above the food shows: the summary, then the store, list and recipe settings.
+static void prv_top_text(uint16_t index, TopText *out) {
   const Shop *s = shop_get();
-  switch (s_top[row]) {
-    case TopSummary: prv_draw_summary(ctx, cell); break;
+  out->row = (UiRow){.icon_color = UI_ACCENT, .title = out->title, .title_color = UI_FG, .subtitle = out->sub};
+  out->sub_color = UI_MUTED;
+  out->title[0] = '\0';
+  out->sub[0] = '\0';
+  switch (s_top[index]) {
+    case TopSummary: prv_summary_text(out); break;
     case TopStore: {
       const ShopOption *store = shop_selected(s->stores, s->store_count);
-      ui_draw_row_value(ctx, cell, IconStore, "Store", store ? store->name : "");
+      out->row.icon = IconStore;
+      out->row.title = "Store";
+      out->row.subtitle = store ? store->name : "";
       break;
     }
     case TopList: {
       const ShopOption *list = shop_selected(s->lists, s->list_count);
-      ui_draw_row_value(ctx, cell, IconAll, "List", list ? list->name : "");
+      out->row.icon = IconAll;
+      out->row.title = "List";
+      out->row.subtitle = list ? list->name : "";
       break;
     }
-    case TopRecipes: {
-      char count[8];
-      snprintf(count, sizeof(count), "%d", s->recipe_count);
-      ui_draw_row_value(ctx, cell, IconBook, "Recipes", count);
+    case TopRecipes:
+      out->row.icon = IconBook;
+      out->row.title = "Recipes";
+      snprintf(out->sub, sizeof(out->sub), "%d", s->recipe_count);
       break;
-    }
   }
 }
 
@@ -215,7 +215,74 @@ static void prv_detail(const ShopRow *row, uint8_t kind, bool after_amount, char
   }
 }
 
+// A food as round screens draw it; the amount and the detail share the line under the name.
+static UiRow prv_round_food(uint16_t index, char *sub, size_t size) {
+  const Shop *s = shop_get();
+  const ShopRow *row = &s->rows[index];
+  const uint8_t kind = s->sections[row->section].kind;
+  char rest[112];
+  prv_detail(row, kind, row->amount[0] != '\0', rest, sizeof(rest));
+  snprintf(sub, size, "%s%s%s", row->amount, row->amount[0] && rest[0] ? " " : "", rest);
+  return (UiRow){.icon = row->checked ? IconCheckOn : IconCheckOff,
+                 .icon_color = row->checked ? UI_DONE : UI_MUTED,
+                 .title = row->name,
+                 .title_color = (row->checked || kind == SHOP_SECTION_LATER) ? UI_MUTED : UI_FG,
+                 .subtitle = sub};
+}
+
+static int16_t prv_cell_height(MenuLayer *menu, MenuIndex *index, void *context) {
+  if (UI_ROUND) {
+    if (!menu_layer_is_index_selected(menu, index)) {
+      return UI_ROUND_ROW_H;
+    }
+    if (index->section == 0) {
+      TopText text;
+      prv_top_text(index->row, &text);
+      return ui_round_row_height(menu, &text.row);
+    }
+    char sub[160];
+    const UiRow row = prv_round_food(prv_row_index(*index), sub, sizeof(sub));
+    return ui_round_row_height(menu, &row);
+  }
+  if (index->section == 0) {
+    return s_top[index->row] == TopSummary ? SUMMARY_H : SETTING_H;
+  }
+  const uint16_t row = prv_row_index(*index);
+  return s_heights && row < shop_get()->row_count ? s_heights[row] : MIN_ROW_H;
+}
+
+static void prv_draw_header(GContext *ctx, const Layer *cell, uint16_t section, void *context) {
+  if (section == 0) {
+    if (UI_ROUND) {
+      ui_draw_section_header(ctx, cell, "SHOPPING LIST");
+    }
+    return;
+  }
+  const ShopSection *sec = &shop_get()->sections[section - 1];
+  char text[48];
+  snprintf(text, sizeof(text), "%s \u00b7 %d", sec->title, sec->count);
+  ui_draw_section_header(ctx, cell, text);
+}
+
+static void prv_draw_top(GContext *ctx, const Layer *cell, uint16_t index) {
+  TopText text;
+  prv_top_text(index, &text);
+  if (UI_ROUND) {
+    ui_draw_round_row(ctx, cell, &text.row);
+  } else if (s_top[index] == TopSummary) {
+    ui_draw_row_colored(ctx, cell, text.row.icon, text.row.title, text.row.subtitle, text.sub_color);
+  } else {
+    ui_draw_row_value(ctx, cell, text.row.icon, text.row.title, text.row.subtitle);
+  }
+}
+
 static void prv_draw_food(GContext *ctx, const Layer *cell, uint16_t index) {
+  if (UI_ROUND) {
+    char sub[160];
+    const UiRow row = prv_round_food(index, sub, sizeof(sub));
+    ui_draw_round_row(ctx, cell, &row);
+    return;
+  }
   const Shop *s = shop_get();
   const ShopRow *row = &s->rows[index];
   const uint8_t kind = s->sections[row->section].kind;
@@ -566,7 +633,7 @@ static void prv_load(Window *window) {
   Layer *root = window_get_root_layer(window);
   const GRect b = layer_get_bounds(root);
   s_status = ui_status_create(GRect(0, 0, b.size.w, UI_STATUS_H), "Shopping");
-  const GRect body = GRect(0, UI_STATUS_H, b.size.w, b.size.h - UI_STATUS_H);
+  const GRect body = ui_body_frame(b);
   s_menu = menu_layer_create(body);
   ui_style_menu(s_menu);
   menu_layer_set_callbacks(s_menu, NULL,
